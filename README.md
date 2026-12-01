@@ -113,17 +113,17 @@ A standalone, descriptor-driven bootstrap is available without loading the
 unfinished Modustro Builder or remote Gradle settings plugin:
 
 ```bash
-MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE=local bash devops/bootstrap.sh --plan-only
-MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE=local bash devops/bootstrap.sh --prepare-only
+MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE=local bash devops/bootstrap/bootstrap.sh --plan-only
+MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE=local bash devops/bootstrap/bootstrap.sh --prepare-only
 # Only when ready to publish the verified artifacts to Cloudsmith:
-MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE=remote bash devops/bootstrap.sh --upload
+MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE=remote bash devops/bootstrap/bootstrap.sh --upload
 ```
 
 `--prepare-only` runs tests, builds and verifies the Maven publications, promotes
 them to `~/.modustro/artifact-repos/java/maven`, builds and checks declared
 Python wheels/sdists, and publishes those distributions to the local Python
 Simple index under `~/.modustro/artifact-repos/python`. It does not upload to
-Cloudsmith. The result manifests are stored in `build/run/security-bootstrap`.
+Cloudsmith. The result manifests are stored in `build/run/bootstrap/<run-id>`.
 The explicit modes `remote`, `local` and `source` control dependency sources,
 not the publication destination. Both `MODUSTRO_HOME` and
 `MODUSTRO_LOCAL_MAVEN_REPOSITORY` can change the local repository location.
@@ -136,9 +136,9 @@ and the required upstream dependency artifacts.
 
 The old `gradle/schema-bindings.gradle.kts` mechanism is historical and
 still refers to the removed `AIcSchemaObjectBindingsGenerator` entry point.
-The standalone bootstrap does **not** apply that obsolete script: it uses the
-new explicit `devops/codegen/defs-security.json` configuration and the current
-1.1 Defs/SDO CLIs. Do not edit generated source files manually.
+The standalone bootstrap does **not** apply that obsolete script: it
+uses the shared descriptor-driven Defs/SDO CLI orchestration. Do not edit
+generated source files manually. See [generated source conventions](specs/GENERATED-SOURCES.md).
 
 The current descriptors declare **five Java products and one Python product**:
 `credentials/core/intf` is Java/Python while `credentials/core/impl` and the

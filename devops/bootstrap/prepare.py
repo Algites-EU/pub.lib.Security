@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -34,20 +35,39 @@ CODE_SOURCE_DIRS = {'java', 'java.extgen', 'java.gen',
                     'python', 'python.extgen', 'python.gen'}
 
 
-def product_resource_dirs(artifact_root: Path) -> list[str]:
-    """Find resource roots declared by the product source-tree convention.
+def source_config_dirs(artifact_root: Path, scope: str, technology: str) -> list[str]:
+    """Select resource roots for one technology without publishing unrelated config.
 
-    Exclude code roots, generated roots and tooling caches.  The returned
-    paths are relative to the artifact directory and remain stable across
-    different source repositories.
+    Product resources include technology-neutral resource trees and the matching
+    technology-specific config directory.  Development resources are isolated
+    to the Gradle test source set or the Python test environment, never to
+    published JARs, wheels, or sdists.
     """
-    source = artifact_root / 'src/product'
+    if scope not in ('product', 'develop') or technology not in ('java', 'python'):
+        raise ValueError(f'Invalid resource scope/technology: {scope}/{technology}')
+    source = artifact_root / 'src' / scope
     if not source.is_dir():
         return []
-    return ['src/product/' + part.name for part in sorted(source.iterdir())
-            if part.is_dir() and not part.is_symlink()
-            and part.name not in CODE_SOURCE_DIRS and part.name not in IGNORED
-            and not part.name.startswith('.') and not part.name.endswith('.gen')]
+    result = []
+    for part in sorted(source.iterdir()):
+        if not part.is_dir() or part.is_symlink() or part.name.startswith('.'):
+            continue
+        if part.name in CODE_SOURCE_DIRS or part.name in IGNORED or part.name.endswith('.gen'):
+            continue
+        if part.name.startswith('config.') and part.name != f'config.{technology}':
+            continue
+        result.append((Path('src') / scope / part.name).as_posix())
+    return result
+
+
+def product_resource_dirs(artifact_root: Path, technology: str = 'java') -> list[str]:
+    """Return the technology-specific product resource roots."""
+    return source_config_dirs(artifact_root, 'product', technology)
+
+
+def develop_resource_dirs(artifact_root: Path, technology: str = 'java') -> list[str]:
+    """Return test/development-only roots for the requested technology."""
+    return source_config_dirs(artifact_root, 'develop', technology)
 
 IGNORED = {'__pycache__', '.pytest_cache', 'build', 'node_modules', '.mypy_cache'}
 
@@ -201,9 +221,35 @@ def module_records(repository: Path, release: str, py_release: str) -> list[dict
             kind = dep_group.get('DependencyKind')
             for item in dep_group.get('Items') or []:
                 usages = item.get('Usages') or []
-                if not any(str(u).startswith('product_') for u in usages):
+                product_use = any(str(u).startswith('product_') for u in usages)
+                develop_use = any(str(u).startswith('develop_') for u in usages)
+                if not product_use and not develop_use:
                     continue
                 dep_id = str(item['ArtifactId'])
+                # Development dependencies belong to Gradle's test classpath;
+                # they must not appear in Java publications or Python wheel metadata.
+                if develop_use and 'java' in kinds:
+                    if kind == 'modustro':
+                        group = str(item.get('GroupId') or '')
+                        if dep_id.startswith(owner + '_'):
+                            dependencies.append({'kind': 'project', 'artifactId': dep_id,
+                                                 'configuration': 'testImplementation',
+                                                 'groupId': group, 'version': release})
+                        else:
+                            if not group:
+                                raise ValueError(f'Missing group for develop dependency {dep_id}')
+                            version = str((item.get('VersionRequirement') or {}).get('Exact', release))
+                            dependencies.append({'kind': 'external',
+                                                 'coordinate': f'{group}:{dep_id}:{version}',
+                                                 'configuration': 'testImplementation', 'modustro': True})
+                    elif kind == 'java':
+                        coord = str(item['GroupId']) + ':' + dep_id
+                        dependencies.append({'kind': 'external',
+                                             'coordinate': coord + ':' + java_version(coord, item.get('VersionRequirement')),
+                                             'configuration': ('testCompileOnly' if 'develop_compile_only_implementation' in usages
+                                                               else 'testImplementation')})
+                if not product_use:
+                    continue
                 if kind == 'modustro':
                     configuration = 'api' if 'product_api' in usages else 'implementation'
                     if dep_id.startswith(owner + '_'):
@@ -242,7 +288,8 @@ def module_records(repository: Path, release: str, py_release: str) -> list[dict
             'description': str(doc['Artifact'].get('Description', identifier)),
             'java': 'java' in kinds, 'python': 'python' in kinds,
             'dependencies': dependencies, 'pythonDependencies': list(dict.fromkeys(python_deps)),
-            'resourceDirs': product_resource_dirs(path.parent),
+            'resourceDirs': product_resource_dirs(path.parent, 'java'),
+            'developResourceDirs': develop_resource_dirs(path.parent, 'java'),
             'pythonName': python_name(identifier, prefix),
             'pythonOwnerPrefix': owner_python_prefix,
             'pythonRequires': str(python_requires),
@@ -324,6 +371,7 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
     ids = {r['artifactId']: r['gradleProject'] for r in java_modules}
     modules = [{'project': r['gradleProject'], 'groupId': r['groupId'], 'artifactId': r['artifactId'], 'path': r['path'],
                 'resourceDirs': r['resourceDirs'],
+                'developResourceDirs': r['developResourceDirs'],
                 'javaGeneratedCompletionPatterns': r['javaGeneratedCompletionPatterns'],
                 'dependencies': [{'kind': d['kind'], 'configuration': d['configuration'],
                                   'target': ids[d['artifactId']] if d['kind'] == 'project' else d['coordinate']}
@@ -360,7 +408,7 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
                 java.srcDirs = ['src/product/java', 'src/product/java.extgen', 'src/product/java.gen']
             }
             // Explicitly ignore stale historical SDO files after overlay extraction.
-            java.exclude '**/eu/algites/tool/codegen/sdo/old/**'\n            if (config.artifactId == 'pub.tool.General_generators.code.defscodegen.intf') {\n                java.exclude '**/impl/intf/AIigd*.java', '**/impl/AIcgd*.java'\n            }\n            resources.srcDirs = __MODUSTRO_RESOURCE_SOURCE_DIRS__\n        }\n    }\n    dependencies {\n        config.dependencies.each { d ->\n            if (d.kind == 'project') {\n                add(d.configuration, rootProject.project(':' + d.target))\n            } else {\n                add(d.configuration, d.target)\n            }\n        }\n    }\n    publishing {\n        publications {\n            mavenJava(MavenPublication) {\n                from components.java\n                artifactId = config.artifactId\n            }\n        }\n        repositories {\n            maven { name = 'Bootstrap'; url = uri(new File(outputRoot, 'maven-repository')) }\n        }\n    }\n}\n'''
+            java.exclude '**/eu/algites/tool/codegen/sdo/old/**'\n            if (config.artifactId == 'pub.tool.General_generators.code.defscodegen.intf') {\n                java.exclude '**/impl/intf/AIigd*.java', '**/impl/AIcgd*.java'\n            }\n            resources.srcDirs = __MODUSTRO_RESOURCE_SOURCE_DIRS__\n        }\n        test {\n            java.srcDirs = ['src/develop/java', 'src/develop/java.extgen', 'src/develop/java.gen']\n            resources.srcDirs = config.developResourceDirs\n        }\n    }\n    dependencies {\n        // Java tests are TestNG tests, not runnable main() classes.\n        testImplementation 'org.testng:testng:7.10.2' \n        config.dependencies.each { d ->\n            if (d.kind == 'project') {\n                add(d.configuration, rootProject.project(':' + d.target))\n            } else {\n                add(d.configuration, d.target)\n            }\n        }\n    }\n    tasks.withType(Test).configureEach { useTestNG() }\n    publishing {\n        publications {\n            mavenJava(MavenPublication) {\n                from components.java\n                artifactId = config.artifactId\n            }\n        }\n        repositories {\n            maven { name = 'Bootstrap'; url = uri(new File(outputRoot, 'maven-repository')) }\n        }\n    }\n}\n'''
     build = build.replace('__MODUSTRO_RESOURCE_SOURCE_DIRS__', 'config.resourceDirs')
     build = build.replace('__MODUSTRO_REMOTE_GROUP_IDS__', json.dumps(remote_groups))
     # The same universal SDO phase is applied to every staged Gradle build.
@@ -379,13 +427,40 @@ def python_source_dirs(native_source: Path, artifact_identifier: str) -> tuple[s
                                         'python', repository)
 
 
+def python_declared_entry_points(artifact: Path) -> str:
+    """Validate source-controlled wheel entry points without editing generated metadata.
+
+    An artifact can place a complete PEP 621 [project.entry-points.<group>]
+    table in src/develop/config.python/pyproject-entry-points.toml. Both native
+    bootstrap repositories honour this source declaration at wheel staging.
+    """
+    definition = artifact / 'src/develop/config.python/pyproject-entry-points.toml'
+    if not definition.is_file():
+        return ''
+    content = definition.read_text(encoding='utf-8').strip()
+    parsed = tomllib.loads(content)
+    if set(parsed) != {'project'} or set(parsed['project']) != {'entry-points'}:
+        raise ValueError(f'Only PEP 621 project.entry-points are allowed in {definition}')
+    groups = parsed['project']['entry-points']
+    if not isinstance(groups, dict) or not groups:
+        raise ValueError(f'No Python entry-point groups declared in {definition}')
+    for group, entries in groups.items():
+        if not isinstance(group, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*', group) or not isinstance(entries, dict) or not entries:
+            raise ValueError(f'Invalid Python entry-point group: {group!r}')
+        for name, value in entries.items():
+            if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*', name) or not isinstance(value, str) or not re.fullmatch(
+                    r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', value):
+                raise ValueError(f'Invalid Python entry-point: {name!r} = {value!r}')
+    return content + '\n'
+
+
 def stage_one_python(repository: Path, work: Path, record: dict, release: str) -> Path:
     package = work / 'python-projects' / record['artifactId'].replace('.', '-')
     source_target = package / 'src'
     source_target.mkdir(parents=True, exist_ok=True)
     native_source = repository / record['path']
     for subdir in (*python_source_dirs(native_source, record['artifactId']),
-                   *product_resource_dirs(native_source)):
+                   *product_resource_dirs(native_source, 'python')):
         source = native_source / subdir
         if not source.is_dir():
             continue
@@ -423,6 +498,7 @@ def stage_one_python(repository: Path, work: Path, record: dict, release: str) -
             '[tool.setuptools]\ninclude-package-data = true\n\n'
             '[tool.setuptools.packages.find]\nwhere = ["src"]\nnamespaces = true\n\n'
             '[tool.setuptools.package-data]\n"*" = ["*", "**/*"]\n')
+    toml += '\n' + python_declared_entry_points(native_source)
     (package / 'pyproject.toml').write_text(toml, encoding='utf-8')
     # Every staged product resource is part of the distribution, irrespective
     # of its file extension.  Do not silently omit e.g. .properties files.

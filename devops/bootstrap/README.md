@@ -1,8 +1,9 @@
 # Universal repository bootstrap
 
 This `devops/bootstrap` directory is the common Algites/Modustro bootstrap
-implementation. `pub.lib.General` is the baseline to copy into other
-repositories; common files should remain byte-identical across repositories.
+implementation. The implementation is shared by `pub.lib.General`, `pub.tool.General`,
+`pub.lib.Security`, `pub.tool.Security`, and `pub.pltf.Modustro`; common
+bootstrap files must remain byte-identical across repositories.
 
 Invoke `bash devops/bootstrap/bootstrap.sh --prepare-only` to build and verify
 without uploading. The normal bootstrap discovers source artifacts from their
@@ -26,8 +27,59 @@ current qualified Defs CLI. The historical `generators/code/bootstrap-selfhosted
 is now only a compatibility alias of the common descriptor-driven bootstrap;
 it cannot invoke `defs.old`. Likewise, `generators/code/regenerate_sources.py`
 retains its historical clean/list operations but delegates generation to the
-same standard Defs/SDO CLI. The `defs.old` source tree is retained only for
-historical regression coverage; it is not an executable bootstrap backend.
+same standard Defs/SDO CLI. Removed legacy Defs implementations are never bootstrap backends.
+
+## Shared infrastructure configuration
+
+`devops/bootstrap/modustro-bootstrap.yml` defines the common Maven and Python
+publication endpoints and remote Maven/Python dependency resolution URLs. It
+contains no credentials. The bootstrap accepts the environment overrides
+`MODUSTRO_BOOTSTRAP_JAVA_RELEASE` and
+`MODUSTRO_BOOTSTRAP_PYTHON_REQUIRES`, with native defaults Java 17 and
+Python >=3.11. Run-scoped intermediate files, manifests and diagnostics live
+under `build/run/bootstrap/`; published local Java Maven and Python wheel/sdist
+artifacts are separate from remote Cloudsmith uploads.
+
+`MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE=source` discovers related source
+repositories and builds the needed declared Modustro dependencies in
+prerequisite order, using the resulting local artifacts. `--prepare-only`
+verifies and promotes products locally without uploading. `--upload-prepared`
+uploads previously verified complete distributions without rebuilding them.
+The normal source-mode dependency graph is not a promise to compile unrelated
+external libraries from source or to build every artifact in every checkout.
+
+## Technology-scoped configuration resources
+
+Source trees distinguish configuration by scope and technology. Shared
+configuration under `config` is copied into both technology distributions;
+only `config.java` is included in a JAR, and only `config.python` in a wheel or
+sdist. These roots apply under both `src/product` and `src/develop`, with
+`develop` reserved for tests and build-time inputs. The source-mode bootstrap
+must use the prepared local dependency artifacts; it must not silently fetch
+remote snapshots for an internal dependency explicitly requested from source.
+
+The effective resource roots are:
+
+| Root | Java compile/runtime or test | Python wheel/sdist or development |
+| --- | --- | --- |
+| `src/product/config` | Product JAR | Product Python distribution |
+| `src/product/config.java` | Product JAR only | Excluded |
+| `src/product/config.python` | Excluded | Product Python distribution only |
+| `src/develop/config` | Development/test resource path | Development/test resource path |
+| `src/develop/config.java` | Java test resource path only | Excluded |
+| `src/develop/config.python` | Excluded | Python development/build input only |
+
+Generated Gradle projects set `main.resources` from the Java product roots
+and `test.resources` from the Java development roots. Python staging includes
+only common and Python product roots; development files are never treated as
+packaged product resources. Java `META-INF/services` registrations belong in
+`config.java` and remain available to `ServiceLoader`.
+
+`src/develop/config.python/pyproject-entry-points.toml` is a **build-time**
+input for the native Python bootstrap. Its declared entry points are transferred
+into the generated wheel's metadata, but the source TOML file itself is not
+packaged. Verifying the wheel must therefore inspect the installed entry points,
+not demand the TOML as a product resource. This convention applies to every repository using the shared native bootstrap.
 
 All temporary configuration files and invocation staging directories belong
 under the repository's `build/` tree. Disposable invocation state is removed
@@ -39,62 +91,56 @@ artifacts copy complete freshly generated `*.gen` sources into `*.extgen` after
 successful builds. They can be retired only after the initial compiler build
 has another reliable source of the canonical model.
 
-## Výstupní adresáře a bezpečné přegenerování (1.1-SNAPSHOT)
+## Output directories and safe regeneration
 
-Bootstrap přebírá přepínač
-`--cleanup-output-folder-before-generation=true|false` (bez technologického
-kvalifikátoru). **Výchozí hodnota je dána jediným souborem
-`devops/bootstrap/bootstrap-specializations.yml`** (pokud chybí, `false`).
-V `pub.lib.General` je `false`, v `pub.tool.General` je pro self-hosting
-`true` a povinná. Při `false`:
-Defs/SDO Codegen pouze nahradí soubory, které v aktuálním běhu skutečně
-generují. Ostatní soubory v `*.gen` nechají na místě, včetně dřívějších
-výstupů již nevybíraných schémat. To funguje i po rozbalení zdrojového
-archivu bez `build/` manifestu vlastnictví.
+The bootstrap accepts the unqualified
+`--cleanup-output-folder-before-generation=true|false` option. Its default is
+specified exclusively by `devops/bootstrap/bootstrap-specializations.yml`
+(or `false` when unspecified). Explicit `true`/`false` values are required.
+
+With `false`, Defs/SDO Codegen overwrites only files generated by the current
+invocation; other files in the corresponding `*.gen` directories remain,
+including outputs for previously selected schemas. This works even after an
+archive extraction without a previous `build/` ownership manifest.
 
 ```sh
-# Standardní nečisticí režim, bez publikování artefaktů:
-bash devops/bootstrap/bootstrap.sh --prepare-only
+# Standard non-destructive regeneration without publication:
+bash devops/bootstrap/bootstrap.sh --cleanup-output-folder-before-generation=false
 
-# Explicitně úplná regenerace vybraného artefaktu:
-bash devops/bootstrap/bootstrap.sh --root naming/convention/intf \
-  --prepare-only --cleanup-output-folder-before-generation=true
+# Explicit full regeneration of selected generated source trees:
+bash devops/bootstrap/bootstrap.sh --cleanup-output-folder-before-generation=true
 
-# Pouze plán; nemění vygenerované zdroje ani při cleanup=true:
-bash devops/bootstrap/bootstrap.sh --plan-only \
-  --cleanup-output-folder-before-generation=true
+# Inspect the plan without modifying generated outputs:
+bash devops/bootstrap/bootstrap.sh --plan-only --cleanup-output-folder-before-generation=true
 ```
 
-**Pozor na rozdíl mezi CLI a bootstrapem:** samostatné Defs/SDO CLI
-při `true` smaže pouze již evidované **zastaralé výstupy svého generátoru**.
-Bootstrap při `true` napřed vyprázdní **celé vybrané**
-`src/<branch>/{java,python}.gen` stromy, jednou před Defs a SDO generováním.
-Soubory uložené ručně v těchto adresářích budou také odstraněny. Proto do
-`*.gen` nepatří ručně udržované zdroje. `config.gen` ani `.extgen` se tímto
-bootstrap krokem nemažou. Parametr `--root` omezuje zásah na zvolenou větev
-repozitáře; bootstrap odmítá symlinkové výstupní kořeny.
+**Standalone CLI versus bootstrap:** when standalone Defs/SDO CLI cleanup is
+`true`, each generator removes only *its own recorded obsolete outputs*.
+With bootstrap cleanup set to `true`, the bootstrap empties the **entire
+selected** `src/<branch>/{java,python}.gen` directories once, before running
+Defs and SDO generation. Hand-maintained files in those trees are therefore
+also deleted. `config.gen` and `*.extgen` are not cleaned by this bootstrap
+step. `--root` limits the affected repository subtree; symlinked generated
+output roots are rejected. Do not maintain handwritten sources in `*.gen`.
 
-Při opakovaném bootstrapu s nastaveným `false` mohou v `python.gen`
-současně existovat read-only kontrakty z Defs a zapisovatelná rozhraní či
-implementace z předchozího SDO běhu. Python SDO bootstrap předává jako
-vstup **jen read-only DataObject kontrakty**. Vlastní SDO výstupy se znovu
-nepovažují za vstupy, a to ani při nepřímé dědičnosti a nezávisle na
-konfigurovatelných prefixech jejich názvů. Rozlišení používá stabilní
-provenienční hlavičky generátoru a explicitní SmartDataObject markery;
-připravené vstupy se izolují pod `build/<artifact-path>/sdocodegen/<UUID>/`.
+With cleanup set to `false`, writable SDO outputs can coexist with the
+read-only Defs interfaces from an earlier bootstrap inside `python.gen`.
+The Python SDO bootstrap passes **only read-only DataObject contracts** as
+inputs; it does not mistake its own output for input, including through
+indirect inheritance or configurable naming prefixes. This is based on
+stable generator provenance headers and SmartDataObject markers. The
+prepared input is isolated under `build/<artifact-path>/sdocodegen/<UUID>/`.
 
-Hodnota je do obou Java/Python Codegenů propagována prostřednictvím
-`MODUSTRO_CODEGEN_CLEANUP_OUTPUT_FOLDER_BEFORE_GENERATION` a odpovídajícího
-CLI parametru. Zadej vždy `true` nebo `false`; neplatná hodnota se odmítne.
-Operace `--check` jednotlivých Codegenů je pouze čtecí a nesmí se kombinovat
-s `cleanup=true`.
+The bootstrap propagates the flag to Java and Python Defs/SDO generators via
+`MODUSTRO_CODEGEN_CLEANUP_OUTPUT_FOLDER_BEFORE_GENERATION` and their CLI
+options. Invalid values are rejected. Generator `--check` operations do not
+modify outputs and cannot be combined with cleanup.
 
-Manifesty (`generated-files.json` pro Python a
-`generated-files-java.properties` pro Javu) a zámky/UUID staging vznikají
-**jen v `build/<artifact-path>/{defscodegen|sdocodegen}/`**; nejsou
-součástí přenosných `.tgz` archivů a nejsou zdrojem pravdy o schématech.
-Bez manifestu lze aktualizovat očekávané soubory, ale samostatné CLI nemá
-spolehlivý seznam historických výstupů, které by mohlo odstranit.
+Generator ownership manifests exist **only under**
+`build/<artifact-path>/{defscodegen|sdocodegen}/`. They are not included
+in portable `.tgz` archives and are not authoritative schema sources.
+Without a manifest, the generator can update known current outputs but
+cannot reliably identify obsolete historical files for removal.
 
 See `bootstrap.sh`, `build.sh`, and the generator-specific `*-REFERENCE.md`
 documents for implementation details.
@@ -143,7 +189,7 @@ that initial snapshot has been produced, the `--check` stage fails clearly.
 
 ### Generator self-hosting and schema closure (shared engine)
 
-The same scripts and bootstrap commands are used by both repositories. The
+The same scripts and bootstrap commands are used by all participating repositories. The
 optional `devops/bootstrap/bootstrap-specializations.yml` is the **only
 repository-specific bootstrap policy**: it contains the naming and generator
 ABI seed snapshot phases, the source-compiler dependency cycle, generated

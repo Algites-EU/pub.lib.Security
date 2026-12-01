@@ -110,6 +110,16 @@ def _validate(sources: dict[str, bytes]) -> tuple[int, int, int]:
                 if ('.jsonschema.AIaDataObjectJsonSchema' in source or
                         '.xmlschema.AIaDataObjectXmlSchema' in source):
                     raise RuntimeError('Obsolete schema annotation in ' + filename)
+                if language == 'java' and role == 'sdo' and '/impl/AIcgd' in filename:
+                    # A raw base erases AIiValidatable<AIiSdoValidationIssue>,
+                    # conflicting with the typed interface implemented by the SDO.
+                    # Reject it during snapshot validation, not after Gradle compilation.
+                    if re.search(
+                            r'\bextends\s+(?:eu\.algites\.lib\.data\.smartdataobject\.impl\.common\.)?'
+                            r'AIcSmartDataObject\s*(?=implements\b|\{)', source):
+                        raise RuntimeError(
+                            'Raw AIcSmartDataObject inheritance in compiler ABI seed: '
+                            + filename + '; regenerate with the current Java SDO Codegen')
                 sym = _symbol(data, language)
                 actual = (role if role == 'read' else
                           'mutable' if '/impl/intf/' in filename else 'concrete')

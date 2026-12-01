@@ -333,6 +333,36 @@ tasks.register('bootstrapSdoJava') {
                 logger.info('SDO Java: ignoring unmaterialized classpath directories for '
                         + entry.artifactId + ': ' + missingClasspath)
             def existingDependencyFiles = binaryClasspath.files.findAll { it.exists() }
+            // Source mode supplies the current Algites profile as an exploded
+            // src/product/config directory. The generator CLI may nevertheless
+            // bring an older published copy of THAT SAME profile JAR through
+            // its transitive dependencies. The naming collector deliberately
+            // merges every occurrence and rejects different definitions with
+            // the same ID; classpath order alone cannot resolve this conflict.
+            // Replace only the published profile artifact represented by the
+            // current source root, never unrelated profile families or naming
+            // conventions, whose genuine conflicts must remain visible.
+            if (sourceMode) {
+                String sourceProfileResource =
+                        'eu/algites/lib/naming/convention/sourcecode/algites-java-sdo-codegen-conventions.yml'
+                def sourceProfileRoots = existingDependencyFiles.findAll { dependency ->
+                    dependency.isDirectory() && new File(dependency, sourceProfileResource).isFile()
+                }
+                if (!sourceProfileRoots.isEmpty()) {
+                    String publishedProfilePrefix = 'pub.tool.General_generators.code.profile.algites-'
+                    def staleProfileJars = existingDependencyFiles.findAll { dependency ->
+                        dependency.isFile() && dependency.name.startsWith(publishedProfilePrefix) &&
+                                dependency.name.endsWith('.jar')
+                    }
+                    if (!staleProfileJars.isEmpty()) {
+                        logger.lifecycle('SDO Java: using source naming profile ' + sourceProfileRoots +
+                                ' instead of published copies: ' + staleProfileJars)
+                        existingDependencyFiles = existingDependencyFiles.findAll { dependency ->
+                            !staleProfileJars.contains(dependency)
+                        }
+                    }
+                }
+            }
             def classpath = files(existingDependencyFiles).asPath
             // Fail with the original classpath URLs if another library still
             // contributes an incompatible naming standard. Identical copies
@@ -448,9 +478,31 @@ tasks.register('bootstrapSdoJava') {
                 }
             }
             int exitCode = process.waitFor()
-            if (exitCode != 0)
+            if (exitCode != 0) {
+                // The generator already prints the actual validation message,
+                // source and hint. Reproduce that diagnostic in the Gradle
+                // failure, not only the exit code: long bootstrap output may
+                // otherwise leave just the final generic hint visible.
+                List<String> diagnosticLines = logFile.readLines('UTF-8')
+                int validationStart = -1
+                for (int index = 0; index < diagnosticLines.size(); index++) {
+                    if ((diagnosticLines[index] =~ /^\s*VALIDATION ERRORS?\s+-\s+/).find())
+                        validationStart = index
+                }
+                List<String> failureLines = validationStart >= 0
+                        ? diagnosticLines.subList(validationStart, diagnosticLines.size())
+                        : diagnosticLines.takeRight(50)
+                List<String> excerpt = failureLines.take(120)
+                String details = excerpt.join('\n')
+                int omitted = failureLines.size() - excerpt.size()
+                if (omitted > 0)
+                    details += '\n... ' + omitted + ' more lines; see complete log'
+                if (details.isBlank())
+                    details = '(generator produced no diagnostic output)'
                 throw new GradleException('Java SDO generator failed for ' + entry.path
-                        + ' (exit code ' + exitCode + '; output: ' + logFile.absolutePath + ')')
+                        + ' (exit code ' + exitCode + ')\nGenerator diagnostics:\n'
+                        + details + '\nComplete output: ' + logFile.absolutePath)
+            }
             count++
         }
         logger.lifecycle("SDO Java: scanned ${count} artifacts; outputs stay in their existing java.gen roots")
