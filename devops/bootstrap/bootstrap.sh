@@ -230,6 +230,6 @@ if [[ -f "$locBootstrapDirectory/generate.sh" ]]; then
 fi
 bash "$locBuild" "$locAction"
 # Optional post-bootstrap checks; self-hosted ABI source promotion runs
-# immediately after successful SDO generation, before final compilation.
+# only after the final compilation and publication verification.
 "$locPython" "$locSelfhosting" phase --repository "$locRepository" \
     --root "$locRoot" --phase after-bootstrap

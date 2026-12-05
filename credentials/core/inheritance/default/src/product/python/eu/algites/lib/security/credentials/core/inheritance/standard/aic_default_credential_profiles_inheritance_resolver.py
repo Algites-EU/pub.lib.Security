@@ -1,0 +1,92 @@
+"""Default credential-profile inheritance powered by staged generic SDO merge."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+from eu.algites.lib.security.credentials.core.aii_credential_profiles_inheritance_resolver import AIiCredentialProfilesInheritanceResolver
+from eu.algites.lib.data.smartdataobject.aix_sdo_merge_conflict_exception import AIxSdoMergeConflictException
+from eu.algites.lib.data.smartdataobject.aii_sdo_merge_policy import (
+    AIiSdoMergePolicy, AInSdoMergeListStrategy, AInSdoMergeMatchedItemStrategy)
+
+if TYPE_CHECKING:
+    from eu.algites.lib.security.credentials.core.impl.aicgd_credential_profiles_1 import AIcgdCredentialProfiles_1
+
+
+class _CredentialProfilesPolicy(AIiSdoMergePolicy):
+    def listStrategy(self, aPath: str, aMapped: bool) -> AInSdoMergeListStrategy:
+        if aPath.endswith('EntryList'):
+            return AInSdoMergeListStrategy.REPLACE
+        return AInSdoMergeListStrategy.MERGE_BY_KEY if aMapped else AInSdoMergeListStrategy.APPEND_DISTINCT
+
+    def objectStrategy(self, aPath: str):
+        from eu.algites.lib.data.smartdataobject.aii_sdo_merge_policy import AInSdoMergeObjectStrategy
+        return (AInSdoMergeObjectStrategy.REPLACE if aPath.endswith('.Configuration')
+                else AInSdoMergeObjectStrategy.RECURSIVE)
+
+    def mergeKeyId(self, aPath: str) -> str | None:
+        if aPath == 'ProfileList':
+            return 'UniqueProfileId'
+        if aPath.endswith('EntryList'):
+            return 'ConfigurationEntryByName'
+        return None
+
+    def matchedItemStrategy(self, aPath: str) -> AInSdoMergeMatchedItemStrategy:
+        return (AInSdoMergeMatchedItemStrategy.REPLACE if aPath.endswith('EntryList')
+                else AInSdoMergeMatchedItemStrategy.RECURSIVE)
+
+
+_POLICY = _CredentialProfilesPolicy()
+
+
+class AIcDefaultCredentialProfilesInheritanceResolver(AIiCredentialProfilesInheritanceResolver):
+    """Independent result, profile Type replacement, whole Entry replacement."""
+    def resolve(self, aProfilesToBeOverridden: AIcgdCredentialProfiles_1,
+                aOverridingProfiles: AIcgdCredentialProfiles_1) -> AIcgdCredentialProfiles_1:
+        """Apply aOverridingProfiles to aProfilesToBeOverridden, preserving both inputs."""
+        if aProfilesToBeOverridden is None:
+            raise ValueError('aProfilesToBeOverridden is required')
+        if aOverridingProfiles is None:
+            raise ValueError('aOverridingProfiles is required')
+        locResult = aProfilesToBeOverridden.deepClone()
+        for locInherited in locResult.getProfileList():
+            _validate_entry_names(locInherited.getConfiguration(), locInherited.getId())
+        locLayer = aOverridingProfiles.deepClone()
+        for locOverride in locLayer.getProfileList():
+            locIdent = locOverride.getId()
+            if locIdent is None:
+                raise AIxSdoMergeConflictException('ProfileList', 'Credential profile Id is required')
+            _validate_entry_names(locOverride.getConfiguration(), locIdent)
+            locExisting = next((locP for locP in locResult.getProfileList() if locP.getId() == locIdent), None)
+            if locExisting is None:
+                continue
+            if locOverride._isPresent_Type() and locExisting.getType() != locOverride.getType():
+                locResult.getProfileList().remove(locExisting)
+            elif (locOverride._isPresent_Configuration() and locOverride.getConfiguration() is not None
+                  and locExisting.getConfiguration() is not None):
+                locConf = locExisting.getConfiguration().deepClone()
+                _merge_entries_by_name(locConf, locOverride.getConfiguration(), locIdent)
+                locOverride.setConfiguration(locConf)
+        locResult.mergeReferencesFrom(locLayer, _POLICY)
+        return locResult
+
+
+def _validate_entry_names(aConfig, aProfileId: str) -> None:
+    if aConfig is None:
+        return
+    locNames: set[str] = set()
+    for locEntry in aConfig.getEntryList():
+        locName = locEntry.getName()
+        if locName is None or locName in locNames:
+            raise AIxSdoMergeConflictException(f'ProfileList[{aProfileId}].Configuration.EntryList',
+                                               f'Missing or duplicate Configuration Entry.Name: {locName}')
+        locNames.add(locName)
+
+
+def _merge_entries_by_name(aTarget, aSource, aProfileId: str) -> None:
+    _validate_entry_names(aTarget, aProfileId)
+    locItems = aTarget.getEntryList()
+    for locIncoming in aSource.getEntryList():
+        locIndex = next((locI for locI, locCurrent in enumerate(locItems)
+                      if locCurrent.getName() == locIncoming.getName()), None)
+        if locIndex is None:
+            locItems.append(locIncoming)
+        else:
+            locItems[locIndex] = locIncoming

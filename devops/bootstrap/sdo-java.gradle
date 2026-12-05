@@ -1,8 +1,7 @@
 /*
- * Interim bootstrap-only SDO phase. Run after the first Java compilation so
- * source DataObject interfaces can be inspected as compiled classes, and before
- * the final publish, which recompiles the newly generated mutable interfaces
- * and implementations into the SAME artifact.
+ * Bootstrap SDO generation precedes the owning artifact's product compilation.
+ * Ordinary artifacts use fresh Defs sources and isolated handwritten contract
+ * inputs. Only explicitly configured self-hosting builds retain the seed pass.
  *
  * This is shared bootstrap behavior, not a product dependency or a per-repo
  * runner. Until build_source is available, the Algites SDO generator and naming
@@ -33,33 +32,7 @@ rootProject.repositories {
     mavenCentral()
 }
 
-tasks.register('bootstrapSdoJava') {
-    group = 'build'
-    description = 'Generate SDO Java sources in their owning artifacts using the Algites build-source profile.'
-    // Project runtimeClasspath contains the published runtime variant of
-    // dependent Java projects.  In Gradle that can be a JAR, not merely the
-    // classes directory.  The CLI's declared dependency on sdocodegen.intf
-    // carries its packaged *.settings through that variant, and the selected
-    // naming-profile JAR carries the Algites overlay.  Merely building
-    // `classes` does not guarantee the JARs exist before we fork Java.
-    dependsOn subprojects.collect { it.tasks.named('jar') }
-    doLast {
-        if (System.getenv('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') == '1') {
-            def ids = bootstrapSdoManifest.collect { it.artifactId }.toSet()
-            def allowed = [
-                'pub.lib.General_naming.convention.intf',
-                'pub.tool.General_generators.code.sdocodegen.intf'
-            ].toSet()
-            if (ids.size() != 1 || !allowed.containsAll(ids) ||
-                    System.getenv('MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE') != 'source') {
-                throw new GradleException('Defs-only SDO ABI seed is permitted only for '
-                        + 'the naming conventions or SDO Codegen API source artifact')
-            }
-            logger.lifecycle('SDO Java: temporary ' + ids.first() + ' compiler ABI; '
-                    + 'deferring SDO generation until the source SDO Codegen CLI is built')
-            return
-        }
-        def candidates = bootstrapSdoManifest.findAll { entry ->
+def hasJavaInterfaces = { entry ->
             def folder = project(':' + entry.project).projectDir
             def roots = [new File(folder, 'src/product/java'), new File(folder, 'src/product/java.gen')]
             return roots.any { root -> root.isDirectory() && fileTree(root).matching {
@@ -70,25 +43,24 @@ tasks.register('bootstrapSdoJava') {
                 // Checking for AIiDataObject as plain text is insufficient:
                 // generators themselves contain that name in source templates.
                 def body = javaSource.getText('UTF-8')
-                (body =~ /(?m)^[ \t]*(?:(?:public|protected|private|static|abstract|sealed|non-sealed)[ \t]+)*interface[ \t]+[A-Za-z_][A-Za-z_0-9]*\b/).find()
+                (body =~ /\binterface\s+[A-Za-z_][A-Za-z_0-9]*\b/).find()
             } }
         }
-        if (candidates.isEmpty()) {
-            logger.lifecycle('SDO Java: no Java sources; nothing generated.')
-            return
-        }
+
+// Resolve the engine lazily, only for actual DataObject inputs.
+def generateJavaSdo = { candidates, boolean legacy ->
         def resolveToolClasspath = {
             def cliProject = bootstrapSdoModule('_generators.code.sdocodegen.cli')
             def profileProject = bootstrapSdoModule('_generators.code.profile.algites')
             def toolClasspath
-            if (cliProject != null) {
+            if (legacy && cliProject != null) {
                 toolClasspath = files(cliProject.sourceSets.main.runtimeClasspath)
             } else {
                 def dependency = dependencies.create('eu.algites.tool.codegen:pub.tool.General_generators.code.sdocodegen.cli:' +
                         (System.getenv('MODUSTRO_BOOTSTRAP_NATIVE_VERSION') ?: '1.1-SNAPSHOT'))
                 toolClasspath = files(configurations.detachedConfiguration(dependency))
             }
-            if (profileProject != null) {
+            if (legacy && profileProject != null) {
                 toolClasspath += files(profileProject.sourceSets.main.runtimeClasspath)
             } else {
                 def dependency = dependencies.create('eu.algites.tool.codegen:pub.tool.General_generators.code.profile.algites:' +
@@ -135,7 +107,7 @@ tasks.register('bootstrapSdoJava') {
                     ].findAll { it.isDirectory() }
                 }
                 def intfProject = bootstrapSdoModule('_generators.code.sdocodegen.intf')
-                def freshIntf = intfProject == null ? files() : files(intfProject.sourceSets.main.output)
+                def freshIntf = !legacy || intfProject == null ? files() : files(intfProject.sourceSets.main.output)
                 // Put the freshly compiled classes/resources FIRST. The
                 // published transitive intf JAR is still allowed to provide
                 // unmodified binary APIs needed by an older CLI.
@@ -183,8 +155,6 @@ tasks.register('bootstrapSdoJava') {
             def moduleProject = project(':' + entry.project)
             def output = new File(moduleProject.projectDir, 'src/product/java.gen')
             output.mkdirs()
-            def classes = moduleProject.sourceSets.main.output.classesDirs.files.findAll { it.isDirectory() }
-            if (classes.isEmpty()) throw new GradleException('Missing compiled Java DataObject classes for ' + entry.path)
             // The generator's transitive dependencies may contain a previously
             // published JAR of the artifact currently being bootstrapped. In
             // source mode that JAR is not authoritative: the compiled source
@@ -198,26 +168,23 @@ tasks.register('bootstrapSdoJava') {
             // conflicts must still fail in AIcNameConventionCatalog.loadAll.
             def sourceMode = (System.getenv('MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE') == 'source')
             def ownPublishedJar = { File dependency ->
-                sourceMode && dependency.name.endsWith('.jar') &&
+                (!legacy || sourceMode) && dependency.name.endsWith('.jar') &&
                         dependency.name.startsWith(String.valueOf(entry.artifactId) + '-')
             }
-            def moduleFiles = moduleProject.sourceSets.main.runtimeClasspath.files
-                    .findAll { !ownPublishedJar(it) }
-            def ignoredOwnJars = moduleProject.sourceSets.main.runtimeClasspath.files
-                    .findAll { ownPublishedJar(it) }
-                    .collect { it.canonicalFile }
-                    .unique()
-            if (!ignoredOwnJars.isEmpty()) {
-                logger.lifecycle('SDO Java: using source output of ' + entry.artifactId +
-                        ' instead of published copies: ' + ignoredOwnJars)
-            }
-            // Make the source project's classes AND resources first on the
-            // application classpath. Excluding the stale JAR without including
-            // its freshly built replacement resources would lose the naming
-            // standards and break source bootstrap.
-            def binaryClasspath = files(moduleProject.sourceSets.main.output,
-                    moduleFiles, classes)
-            // The initial compiler may still use a temporary java.extgen ABI.
+            def dependencyFiles = legacy ? moduleProject.sourceSets.main.runtimeClasspath :
+                    files(moduleProject.configurations.runtimeClasspath, moduleProject.configurations.compileClasspath)
+            def moduleFiles = dependencyFiles.files.findAll { !ownPublishedJar(it) }
+            def ignoredOwnJars = dependencyFiles.files.findAll { ownPublishedJar(it) }
+                    .collect { it.canonicalFile }.unique()
+            if (!ignoredOwnJars.isEmpty())
+                logger.lifecycle('SDO Java: excluding published copies of ' + entry.artifactId + ': ' + ignoredOwnJars)
+            // In an ordinary build, do NOT put this artifact's stale compiled
+            // output on the generator classpath. Source resources are available
+            // directly; only prerequisite artifacts have been compiled.
+            def classes = legacy ? moduleProject.sourceSets.main.output.classesDirs.files.findAll { it.isDirectory() } : []
+            def binaryClasspath = legacy ? files(moduleProject.sourceSets.main.output, moduleFiles, classes) :
+                    files(moduleProject.sourceSets.main.resources.srcDirs.findAll { it.isDirectory() }, moduleFiles)
+            // The initial compiler may still use a temporary java.gen.boot ABI.
             // That is NOT a valid source for the new SDO generator: it can
             // contain historical format-specific read interfaces. The fresh
             // java.gen tree is the authoritative Defs output and the native
@@ -232,7 +199,7 @@ tasks.register('bootstrapSdoJava') {
             }
             // Hand-written read interfaces remain legitimate binary inputs.
             // A compiled type without a corresponding user-authored source is
-            // never an implicit input: in particular java.extgen seed classes
+            // never an implicit input: in particular java.gen.boot seed classes
             // are classpath-only dependencies, not contracts to regenerate.
             def manualRoot = new File(moduleProject.projectDir, 'src/product/java')
             def manualInputNames = new LinkedHashSet<String>()
@@ -242,6 +209,32 @@ tasks.register('bootstrapSdoJava') {
                     manualInputNames.add(relative.replace(java.io.File.separatorChar, '.' as char)
                             .replaceAll(/\.java$/, ''))
                 }
+            }
+            def missingInputs = moduleFiles.findAll { !it.exists() && (it.name.endsWith('.jar') || it.name.endsWith('.zip')) }
+            if (!missingInputs.isEmpty())
+                throw new GradleException('Missing Java SDO prerequisite archives for ' + entry.path + ': ' + missingInputs)
+            if (!legacy && !manualInputNames.isEmpty()) {
+                // Parse interfaces without type-checking unrelated product
+                // sources; compile only handwritten DataObject contracts and
+                // their actual source dependencies into a disposable directory.
+                def inputClasses = new File(moduleProject.layout.buildDirectory.get().asFile, 'sdo-java-input-classes')
+                moduleProject.delete(inputClasses)
+                inputClasses.mkdirs()
+                def helper = new File(System.getenv('MODUSTRO_BOOTSTRAP_REPOSITORY'),
+                        'devops/bootstrap/SdoJavaInputs.java')
+                List<String> inputCommand = [javaExecutable, helper.absolutePath,
+                        manualRoot.absolutePath, generatedRoot.absolutePath, inputClasses.absolutePath,
+                        binaryClasspath.files.findAll { it.exists() }.collect { it.absolutePath }.join(File.pathSeparator),
+                        System.getenv('MODUSTRO_BOOTSTRAP_JAVA_RELEASE')].collect { String.valueOf(it) }
+                def inputProcess = new ProcessBuilder(inputCommand.toArray(new String[0]))
+                        .redirectErrorStream(true).start()
+                inputProcess.inputStream.withReader('UTF-8') { reader ->
+                    reader.eachLine { line -> logger.lifecycle('SDO Java inputs [' + entry.path + ']: ' + line) }
+                }
+                if (inputProcess.waitFor() != 0)
+                    throw new GradleException('Java SDO contract input compilation failed for ' + entry.path)
+                classes = [inputClasses]
+                binaryClasspath = files(inputClasses, binaryClasspath)
             }
             // Discover actual read-only DataObject contracts from the compiled
             // artifact, not every Java interface in its source directories.
@@ -506,5 +499,57 @@ tasks.register('bootstrapSdoJava') {
             count++
         }
         logger.lifecycle("SDO Java: scanned ${count} artifacts; outputs stay in their existing java.gen roots")
+
+}
+
+// The legacy seed pass is available only for explicitly declared self-hosting
+// artifacts (see prepare.py). All ordinary builds use an artifact-local DAG.
+def aggregate = tasks.register('bootstrapSdoJava') {
+    group = 'build'
+    description = 'Generate Java SDO sources before compiling their owning artifacts.'
+}
+// Do not rerun code generation in the separate final publication invocation.
+// Direct invocation of the aggregate is supported as well as build.sh.
+def generationPhase = gradle.startParameter.taskNames.any { it == 'bootstrapSdoJava' || it == ':bootstrapSdoJava' }
+if (generationPhase) {
+    if (rootProject.ext.bootstrapSdoLegacy) {
+        aggregate.configure {
+            dependsOn subprojects.collect { it.tasks.named('jar') }
+            doLast {
+        if (System.getenv('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') == '1') {
+            def ids = bootstrapSdoManifest.collect { it.artifactId }.toSet()
+            def allowed = [
+                'pub.lib.General_naming.convention.intf',
+                'pub.tool.General_generators.code.sdocodegen.intf'
+            ].toSet()
+            if (ids.size() != 1 || !allowed.containsAll(ids) ||
+                    System.getenv('MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE') != 'source') {
+                throw new GradleException('Defs-only SDO ABI seed is permitted only for '
+                        + 'the naming conventions or SDO Codegen API source artifact')
+            }
+            logger.lifecycle('SDO Java: temporary ' + ids.first() + ' compiler ABI; '
+                    + 'deferring SDO generation until the source SDO Codegen CLI is built')
+            return
+        }
+                generateJavaSdo(bootstrapSdoManifest.findAll(hasJavaInterfaces), true)
+            }
+        }
+    } else {
+        bootstrapSdoManifest.findAll(hasJavaInterfaces).each { entry ->
+            def moduleProject = project(':' + entry.project)
+            def generation = moduleProject.tasks.register('bootstrapGenerateSdoJava') {
+                group = 'build'
+                description = 'Prepare Java SDO sources for ' + entry.artifactId
+                // These configurations contain dependency artifacts, not the
+                // owning project's output. Gradle materializes their selected
+                // variants (including JARs) before this action. Prerequisite
+                // compileJava tasks themselves depend on their own SDO task.
+                dependsOn moduleProject.configurations.runtimeClasspath
+                dependsOn moduleProject.configurations.compileClasspath
+                doLast { generateJavaSdo([entry], false) }
+            }
+            moduleProject.tasks.named('compileJava').configure { dependsOn generation }
+            aggregate.configure { dependsOn generation }
+        }
     }
 }

@@ -54,3 +54,12 @@ Limitations of this temporary solution:
 - External Java libraries, e.g. Jackson, still require the usual Maven cache
   or repository access.
 - No Cloudsmith upload occurs when `--prepare-only` is selected.
+
+## Selected Java projects
+
+Within a selected multi-project build, the generated Gradle graph orders each
+artifact's SDO preparation before its own product compilation. Declared project
+dependencies materialize their classpath variants first, with their own SDO
+preparation ordered before compilation. The same source dependency resolver
+continues to build prerequisites outside the selected root. The temporary
+compiler ABI seed pass is limited to declared self-hosting specializations.

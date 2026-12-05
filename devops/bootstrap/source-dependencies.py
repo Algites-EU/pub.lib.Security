@@ -97,12 +97,19 @@ def group_for(repo: Path, directory: Path, fallback: str) -> str:
 def technology_kinds(artifact: dict) -> frozenset[str]:
     """Read native kinds from both compact and governed structured declarations.
 
-    ``TechnologyKinds: [java, python]`` and the richer
+    ``TechnologyKindIds: [java, python]`` (and legacy compact TechnologyKinds) and the richer
     ``TechnologyKinds: {Items: [{TechnologyKind: java, BuildOutputTypes: ...}]}``
     are equivalent for the limited purpose of discovering native build roots.
     The full BuildOutputTypes declaration remains untouched in the descriptor.
     """
-    declaration = artifact.get('TechnologyKinds') or []
+    if 'TechnologyKinds' in artifact and 'TechnologyKindIds' in artifact:
+        raise ValueError('TechnologyKinds and TechnologyKindIds are mutually exclusive')
+    if 'TechnologyKindIds' in artifact:
+        declaration = artifact['TechnologyKindIds']
+        if not isinstance(declaration, list) or not all(isinstance(item, str) for item in declaration):
+            raise ValueError('TechnologyKindIds must be a list of identifiers')
+    else:
+        declaration = artifact.get('TechnologyKinds') or []
     if isinstance(declaration, dict):
         declaration = declaration.get('Items') or []
     if not isinstance(declaration, list):

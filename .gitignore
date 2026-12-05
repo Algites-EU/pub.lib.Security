@@ -46,7 +46,7 @@ venv/
 
 
 # Only build-integrated .gen sources are reproducible build state.
-# Externally generated .extgen sources MUST be tracked in Git.
+# Externally generated .extgen and persistent .gen.boot sources MUST be tracked in Git.
 **/src/product/*.gen/
 **/src/develop/*.gen/
 

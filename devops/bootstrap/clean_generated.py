@@ -36,7 +36,7 @@ def generated_directories(repository: Path, selected: Path) -> list[Path]:
         directory = Path(current)
         if directory.name == 'src':
             for branch in directory.iterdir():
-                if not branch.is_dir() or branch.is_symlink():
+                if branch.name not in ('product', 'develop') or not branch.is_dir() or branch.is_symlink():
                     continue
                 for language in TECHNOLOGIES:
                     candidate = branch / language
@@ -47,7 +47,8 @@ def generated_directories(repository: Path, selected: Path) -> list[Path]:
                             raise ValueError(f'Generated directory escapes bootstrap root: {candidate}')
                         roots.append(candidate)
         directories[:] = [name for name in directories
-                          if name not in IGNORED and not (directory / name).is_symlink()]
+                          if name not in IGNORED and not name.endswith('.gen.boot')
+                          and not (directory / name).is_symlink()]
     return sorted(set(roots))
 
 

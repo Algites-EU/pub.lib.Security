@@ -16,6 +16,10 @@ import java.nio.CharBuffer;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Objects;
+import java.util.function.BooleanSupplier;
+import java.util.function.BiFunction;
+import java.util.function.Supplier;
 
 /**
  * Freedesktop Secret Service backend using the D-Bus Secret Service API directly.
@@ -27,6 +31,26 @@ public final class AIcSecretServiceCredentialStore implements AIiCredentialStore
     private static final String COLLECTION_LABEL = "Algites Credentials";
     private static final String ATTRIBUTE_APPLICATION = "application";
     private static final String ATTRIBUTE_STORAGE_KEY = "storage-key";
+    private final String osName;
+    private final BooleanSupplier hasSession;
+    private final Supplier<Optional<ServiceInterface>> serviceFactory;
+    private final BiFunction<String, Boolean, Optional<CollectionInterface>> collectionOpener;
+
+    public AIcSecretServiceCredentialStore() {
+        this(System.getProperty("os.name", ""),
+                () -> System.getenv("DBUS_SESSION_BUS_ADDRESS") != null || System.getenv("XDG_RUNTIME_DIR") != null,
+                SecretService::create, AIcSecretServiceCredentialStore::openCollection);
+    }
+
+    AIcSecretServiceCredentialStore(String aOsName, BooleanSupplier aHasSession,
+            Supplier<Optional<ServiceInterface>> aServiceFactory,
+            BiFunction<String, Boolean, Optional<CollectionInterface>> aCollectionOpener) {
+        osName = Objects.requireNonNull(aOsName);
+        hasSession = Objects.requireNonNull(aHasSession);
+        serviceFactory = Objects.requireNonNull(aServiceFactory);
+        collectionOpener = Objects.requireNonNull(aCollectionOpener);
+    }
+
 
     @Override
     public String getId() {
@@ -40,7 +64,7 @@ public final class AIcSecretServiceCredentialStore implements AIiCredentialStore
 
     @Override
     public AIcCredentialStoreAvailability getAvailability() {
-        String locOsName = System.getProperty("os.name", "").trim().toLowerCase(Locale.ROOT);
+        String locOsName = osName.trim().toLowerCase(Locale.ROOT);
         if (!locOsName.equals("linux")) {
             return new AIcCredentialStoreAvailability(
                 AInCredentialStoreAvailabilityStatus.UNSUPPORTED_PLATFORM,
@@ -48,7 +72,7 @@ public final class AIcSecretServiceCredentialStore implements AIiCredentialStore
                 List.of()
             );
         }
-        if (System.getenv("DBUS_SESSION_BUS_ADDRESS") == null && System.getenv("XDG_RUNTIME_DIR") == null) {
+        if (!hasSession.getAsBoolean()) {
             return new AIcCredentialStoreAvailability(
                 AInCredentialStoreAvailabilityStatus.SERVICE_UNAVAILABLE,
                 "No desktop session D-Bus environment was detected.",
@@ -57,7 +81,7 @@ public final class AIcSecretServiceCredentialStore implements AIiCredentialStore
                 )
             );
         }
-        try (ServiceInterface locService = SecretService.create().orElse(null)) {
+        try (ServiceInterface locService = serviceFactory.get().orElse(null)) {
             if (locService == null) {
                 return providerUnavailable();
             }
@@ -75,7 +99,8 @@ public final class AIcSecretServiceCredentialStore implements AIiCredentialStore
 
     @Override
     public Optional<byte[]> read(String aStorageKey) {
-        try (CollectionInterface locCollection = requireCollection()) {
+        try (CollectionInterface locCollection = requireCollection(false)) {
+            if (locCollection == null) return Optional.empty();
             List<String> locItems = locCollection.getItems(attributes(aStorageKey)).orElse(List.of());
             if (locItems.isEmpty()) {
                 return Optional.empty();
@@ -112,7 +137,7 @@ public final class AIcSecretServiceCredentialStore implements AIiCredentialStore
             for (int locIndex = 0; locIndex < locEncodedBytes.length; locIndex++) {
                 locEncodedChars[locIndex] = (char) (locEncodedBytes[locIndex] & 0xff);
             }
-            try (CollectionInterface locCollection = requireCollection()) {
+            try (CollectionInterface locCollection = requireCollection(true)) {
                 List<String> locItems = locCollection.getItems(attributes(aStorageKey)).orElse(List.of());
                 for (String locItem : locItems) {
                     locCollection.deleteItem(locItem);
@@ -135,7 +160,8 @@ public final class AIcSecretServiceCredentialStore implements AIiCredentialStore
 
     @Override
     public void delete(String aStorageKey) {
-        try (CollectionInterface locCollection = requireCollection()) {
+        try (CollectionInterface locCollection = requireCollection(false)) {
+            if (locCollection == null) return;
             for (String locItem : locCollection.getItems(attributes(aStorageKey)).orElse(List.of())) {
                 locCollection.deleteItem(locItem);
             }
@@ -144,9 +170,8 @@ public final class AIcSecretServiceCredentialStore implements AIiCredentialStore
         }
     }
 
-    private static CollectionInterface requireCollection() {
-        AIcSecretServiceCredentialStore locStore = new AIcSecretServiceCredentialStore();
-        AIcCredentialStoreAvailability locAvailability = locStore.getAvailability();
+    private CollectionInterface requireCollection(boolean aCreate) {
+        AIcCredentialStoreAvailability locAvailability = getAvailability();
         if (!locAvailability.isAvailable()) {
             throw new AIxCredentialException(
                 locAvailability.getMessage() +
@@ -155,8 +180,43 @@ public final class AIcSecretServiceCredentialStore implements AIiCredentialStore
                         : System.lineSeparator() + String.join(System.lineSeparator(), locAvailability.getRemediation()))
             );
         }
-        return Collection.open(COLLECTION_LABEL)
-            .orElseThrow(() -> new AIxCredentialException("Freedesktop Secret Service collection '" + COLLECTION_LABEL + "' could not be opened."));
+        CollectionInterface locCollection = collectionOpener.apply(COLLECTION_LABEL, aCreate).orElse(null);
+        if (locCollection == null) {
+            if (!aCreate) return null;
+            throw new AIxCredentialException("Freedesktop Secret Service collection '" + COLLECTION_LABEL + "' could not be opened.");
+        }
+        try {
+            if (locCollection.isLocked()) {
+                locCollection.unlockWithUserPermission();
+                if (locCollection.isLocked())
+                    throw new AIxCredentialException("Algites Secret Service collection remains locked.");
+            }
+            return locCollection;
+        } catch (RuntimeException aException) {
+            try { locCollection.close(); } catch (Exception locCloseException) { aException.addSuppressed(locCloseException); }
+            throw aException;
+        }
+    }
+
+    private static Optional<CollectionInterface> openCollection(String aLabel, boolean aCreate) {
+        if (aCreate) return Collection.open(aLabel);
+        // Collection.open(label) creates missing collections. For reads/deletes,
+        // inspect existing collection IDs and reopen only an existing match.
+        String locId = null;
+        try (ServiceInterface locService = SecretService.create().orElse(null)) {
+            if (locService == null) return Optional.empty();
+            for (var locPath : locService.getService().getCollections().orElse(List.of())) {
+                try (CollectionInterface locCandidate = Collection.openById(locPath.getPath(), Optional.empty()).orElse(null)) {
+                    if (locCandidate != null && locCandidate.getLabel().filter(aLabel::equals).isPresent()) {
+                        locId = locPath.getPath();
+                        break;
+                    }
+                }
+            }
+        } catch (Exception aException) {
+            throw new AIxCredentialException("Cannot locate the Algites Secret Service collection.", aException);
+        }
+        return locId == null ? Optional.empty() : Collection.openById(locId, Optional.empty());
     }
 
     private static Map<String, String> attributes(String aStorageKey) {

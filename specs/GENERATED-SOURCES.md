@@ -3,13 +3,13 @@
 ## Source ownership
 
 The credential contract definitions are authored in
-`credentials/core/intf/src/product/{jsondefs,yamldefs,xmldefs}/` with their
+`credentials/core/model/src/product/{jsondefs,yamldefs,xmldefs}/` with their
 publication metadata sidecars. JSONDEFS and YAMLDEFS schema identities use
 `x-algites-schema-id` (string) and `x-algites-schema-version` (positive integer),
 without a `$` prefix. A JSON Schema dialect is selected by `$schema`; this is
 distinct from the `$schema` property of a concrete credential document.
 
-The four Security JSONDEFS/YAMLDEFS schemas in `credentials/core/intf` require
+The four Security JSONDEFS/YAMLDEFS schemas in `credentials/core/model` require
 the Algites Defs Codegen 2020-12 dialect because they use the
 `x-algites-defscodegen-key` and/or `x-algites-defscodegen-choice` annotations.
 Other source definitions without Codegen annotations should use the Algites

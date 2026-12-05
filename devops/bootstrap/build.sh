@@ -152,20 +152,14 @@ fi
 # The standalone build publishes only to local staging; never to Maven Local or
 # Cloudsmith as a Gradle side effect.
 MODUSTRO_BOOTSTRAP_NATIVE_OUTPUT="$locBuildRoot" MODUSTRO_BOOTSTRAP_NATIVE_VERSION="$locVersion" \
-    "${locGradle[@]}" "${locGradleArgs[@]}" bootstrapSdoJava
+    MODUSTRO_BOOTSTRAP_SOURCE_PHASE=seed "${locGradle[@]}" "${locGradleArgs[@]}" bootstrapSdoJava
 
-# Java and Python SDO generation is now complete, but final artifact compilation
-# has not yet started. Refresh only explicitly configured self-hosted snapshots
-# here, so generated read-only contracts and their mutable implementations
-# belong to the same generation. A validation failure leaves every prior
-# *.extgen snapshot intact; publishing must not start in that case.
-"$locPython" "$locBootstrap/selfhosting.py" phase \
-    --repository "$locRepo" --root "${MODUSTRO_BOOTSTRAP_ROOT:-$locRepo}" \
-    --phase after-sdo-java
+if [[ "${MODUSTRO_BOOTSTRAP_SDO_ABI_SEED:-0}" == 1 ]]; then
+    export MODUSTRO_BOOTSTRAP_SOURCE_PHASE=seed
+else
+    export MODUSTRO_BOOTSTRAP_SOURCE_PHASE=generated
+fi
 
-# Java SDO uses the compiled DataObject interfaces from the first pass above.
-# Run publication only after the generated mutable/implementation sources exist;
-# Gradle compiles and publishes them as part of the SAME owning artifact.
 MODUSTRO_BOOTSTRAP_NATIVE_OUTPUT="$locBuildRoot" MODUSTRO_BOOTSTRAP_NATIVE_VERSION="$locVersion" \
     "${locGradle[@]}" "${locGradleArgs[@]}" publishAllPublicationsToBootstrapRepository
 
@@ -177,12 +171,6 @@ locJavaCount="$(wc -l < "$locBuildRoot/packages.tsv")"
 locPythonCount="$(wc -l < "$locBuildRoot/python-packages.tsv")"
 
 
-# Refresh configured compiler ABI snapshots only after the source artifact's
-# Gradle/Python generation and verification have completed successfully.
-"$locPython" "$locBootstrap/selfhosting.py" phase \
-    --repository "$locRepo" --root "${MODUSTRO_BOOTSTRAP_ROOT:-$locRepo}" \
-    --phase after-build
-
 # Promote the entire verified staging publication set to Maven Local only after
 # Python distributions are also ready. The upload reads Maven Local bytes.
 locStagedManifest="$locBuildRoot/packages.tsv"
@@ -193,6 +181,12 @@ locVerifyGradle="${MODUSTRO_GRADLE_EXECUTABLE:-$locRepo/gradlew}"
 "$locPython" "$locRepo/devops/bootstrap/bootstrap-maven-stage.py" verify-gradle --manifest "$locBuildRoot/local-packages.tsv" --gradle "$locVerifyGradle" --work "$locBuildRoot/local-gradle-verification"
 # Publish verified Python distributions to the shared Modustro local Simple index.
 "${ALGITES_PYTHON_EXECUTABLE:-python3}" "$locRepo/devops/bootstrap/modustro-local-python-repo.py" publish --manifest "$locBuildRoot/python-packages.tsv"
+# Refresh configured compiler ABI snapshots only after the source artifact's
+# Gradle/Python generation and verification have completed successfully.
+"$locPython" "$locBootstrap/selfhosting.py" phase \
+    --repository "$locRepo" --root "${MODUSTRO_BOOTSTRAP_ROOT:-$locRepo}" \
+    --phase after-build
+
 locCloudsmithManifest="$locBuildRoot/local-packages.tsv"
 
 # Same manifest-output override as the other Modustro bootstraps; do not move

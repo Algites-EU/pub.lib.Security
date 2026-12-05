@@ -61,15 +61,20 @@ def generated_ready(artifact: Path, language: str, rule: dict) -> bool:
 
 def source_directories(artifact: Path, artifact_id: str, language: str, repository: Path) -> tuple[str, ...]:
     """Return source roots, never including colliding seed and generated packages."""
-    base = ('src/product/' + language,)
+    base = ('src/product/' + language, 'src/product/' + language + '.extgen')
     rule = source_policy(repository, artifact_id)
     if not rule:
-        return base + ('src/product/' + language + '.extgen',
-                       'src/product/' + language + '.gen')
-    seed = os.environ.get('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') == '1'
-    chosen = ('extgen' if seed or not generated_ready(artifact, language, rule)
-              else 'gen')
+        return base + ('src/product/' + language + '.gen',)
+    seed = (os.environ.get('MODUSTRO_BOOTSTRAP_SOURCE_PHASE') == 'seed'
+            or os.environ.get('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') == '1')
+    chosen = 'gen.boot' if seed else 'gen'
+    selected = artifact / ('src/product/' + language + '.' + chosen)
+    if seed and (not selected.is_dir() or selected.is_symlink()):
+        raise ValueError(f'Missing or unsafe bootstrap source root: {selected}')
+    if not seed and not generated_ready(artifact, language, rule):
+        raise ValueError(f'Incomplete generated sources: {selected}')
     return base + ('src/product/' + language + '.' + chosen,)
+
 
 
 def run_phase(repository: Path, root: Path, phase: str) -> None:
@@ -82,7 +87,7 @@ def run_phase(repository: Path, root: Path, phase: str) -> None:
         if not applies_to_selected and not (phase == 'before-generation' and
                                            entry.get('BeforeGenerationAnyRoot', False)):
             continue
-        if (phase in ('after-sdo-java', 'after-build', 'after-bootstrap') and
+        if (phase in ('after-build', 'after-bootstrap') and
                 entry.get('RequireWholeRepository', False) and root != repository):
             continue
         if phase == 'before-generation' and entry.get('BeforeGenerationSeedOnly', False):

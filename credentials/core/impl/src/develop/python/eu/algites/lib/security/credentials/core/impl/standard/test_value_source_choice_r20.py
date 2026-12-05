@@ -10,7 +10,7 @@ from eu.algites.lib.security.credentials.core.ain_credential_type import AInCred
 from eu.algites.lib.security.credentials.core.ain_credential_field import AInCredentialField
 from eu.algites.lib.security.credentials.core.aix_credential_exception import AIxCredentialException
 
-SCHEMA_ROOT = Path(__file__).resolve().parents[12] / 'intf/src/product/jsondefs'
+SCHEMA_ROOT = Path(__file__).resolve().parents[12] / 'model/src/product/jsondefs'
 
 
 def test_external_validator_and_reader_accept_canonical_profile_list():

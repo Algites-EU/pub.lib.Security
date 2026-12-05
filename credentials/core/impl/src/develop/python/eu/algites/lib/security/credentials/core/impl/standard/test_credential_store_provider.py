@@ -38,3 +38,20 @@ def test_uses_highest_priority_store():
     provider.write_credential_document(b'{"profile":{}}')
     assert AIcCredentialStoreProvider.CREDENTIAL_DOCUMENT_STORAGE_KEY not in low.values
     assert provider.read_credential_document() == b'{"profile":{}}'
+
+
+def test_default_constructor_discovers_installed_store_entry_points(monkeypatch):
+    from importlib.metadata import EntryPoint, EntryPoints
+    from eu.algites.lib.security.credentials.core.impl.standard import aic_credential_store_provider as module
+    from unittest.mock import Mock
+    store = _MemoryStore('discovered', 100)
+    entry = EntryPoint(name='test-store', value='test:Store', group=AIcCredentialStoreProvider.ENTRY_POINT_GROUP)
+    monkeypatch.setattr(module.metadata, 'entry_points', lambda: EntryPoints((entry,)))
+    load = Mock(return_value=lambda: store)
+    monkeypatch.setattr(EntryPoint, 'load', lambda self: load())
+    provider = AIcCredentialStoreProvider()
+    assert provider.require_available_store() is store
+    load.assert_called_once()
+    # Explicitly supplying an empty sequence continues to disable discovery.
+    assert AIcCredentialStoreProvider(()).available_store() is None
+    load.assert_called_once()

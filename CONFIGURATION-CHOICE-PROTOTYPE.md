@@ -59,7 +59,7 @@ require a bounded JSON schema (minimum/maximum) and `xs:long`.
   via `lxml.etree.XMLSchema`, JSON Schema draft 2020-12 via `jsonschema`.
 - Both forms accept corresponding valid choice instances and reject wrong
   value types, multiple choice branches, and (for XML) duplicate `Name` keys.
-- `python -m pytest -q credentials/core/intf/src/develop/python/test_configuration_choice_schema.py`
+- `python -m pytest -q credentials/core/model/src/develop/python/test_configuration_choice_schema.py`
   -> **3 passed** (tested locally with `pytest`, `lxml`, `jsonschema`).
 
 ## What Codegen currently does *not* support

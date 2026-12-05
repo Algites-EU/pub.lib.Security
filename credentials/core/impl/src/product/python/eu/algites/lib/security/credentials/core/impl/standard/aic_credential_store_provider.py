@@ -1,5 +1,6 @@
 import re
 from collections.abc import Iterable
+from importlib import metadata
 
 from eu.algites.lib.security.credentials.core.aic_credential_store_availability import AIcCredentialStoreAvailability
 from eu.algites.lib.security.credentials.core.aii_credential_store import AIiCredentialStore
@@ -12,8 +13,23 @@ class AIcCredentialStoreProvider:
     CREDENTIAL_DOCUMENT_STORAGE_KEY = "document/ALGITES_DEVOPS_BUILD_REPOSITORY_CREDENTIALS"
     _NAMED_SECRET_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
-    def __init__(self, stores: Iterable[AIiCredentialStore] = ()):
-        self._stores = sorted(stores, key=lambda store: (-store.priority, store.id))
+    ENTRY_POINT_GROUP = 'eu.algites.lib.security.credentials.stores'
+
+    def __init__(self, aStores: Iterable[AIiCredentialStore] | None = None):
+        if aStores is None:
+            aStores = self._load_stores()
+        self._stores = sorted(aStores, key=lambda aStore: (-aStore.priority, aStore.id))
+
+    @classmethod
+    def _load_stores(cls) -> tuple[AIiCredentialStore, ...]:
+        locStores = []
+        for locEntry in metadata.entry_points().select(group=cls.ENTRY_POINT_GROUP):
+            locStore = locEntry.load()()
+            if not isinstance(locStore, AIiCredentialStore):
+                raise AIxCredentialException('Credential store entry point does not implement AIiCredentialStore: '
+                                            + locEntry.name)
+            locStores.append(locStore)
+        return tuple(locStores)
 
     def available_store(self) -> AIiCredentialStore | None:
         return next((store for store in self._stores if store.availability().is_available), None)

@@ -140,10 +140,9 @@ The standalone bootstrap does **not** apply that obsolete script: it
 uses the shared descriptor-driven Defs/SDO CLI orchestration. Do not edit
 generated source files manually. See [generated source conventions](specs/GENERATED-SOURCES.md).
 
-The current descriptors declare **five Java products and one Python product**:
-`credentials/core/intf` is Java/Python while `credentials/core/impl` and the
-three OS-specific secure stores remain Java-only. The Python implementation is regenerated for source consistency, but
-remains disabled as a distributable product by its artifact descriptor.
+The current descriptors declare eight Java and eight Python products, including
+`credentials/core/model`, `credentials/core/intf`, the core implementation,
+inheritance provider, default aggregate and three OS-specific secure stores.
 
 ## 🔄 Continuous Integration (Algites CI)
 
@@ -162,18 +161,21 @@ Consumers should depend only on the security domain and artifacts required by th
 
 The `credentials` module set provides the common credential model, resolution implementation, and optional operating-system secure-store backends.
 
-- `credentials/core/intf` — Java + Python credential profile, value, provider, and store contracts together with shared JSON definitions.
+- `credentials/core/model` — Java + Python generated credential model and canonical JSON, YAML and XML definitions.
+- `credentials/core/intf` — Java + Python credential profile, value, provider, and store contracts; exports the model as `product_api`.
 - `credentials/core/impl` — Java + Python credential document, environment, resolver, codec, and secure-store selection implementation.
-- `credentials/winstore` — Java Windows Credential Manager backend.
-- `credentials/macstore` — Java macOS Keychain backend.
-- `credentials/secretservicestore` — Java Freedesktop Secret Service backend.
+- `credentials/core/inheritance/default` — default replaceable inheritance provider.
+- `credentials/core/defaultimpl` — aggregate exporting the API and providing default implementations.
+- `credentials/winstore` — Java + Python Windows Credential Manager backend.
+- `credentials/macstore` — Java + Python macOS Keychain backend.
+- `credentials/secretservicestore` — Java + Python Freedesktop Secret Service backend.
 
 The core artifacts deliberately share the same business namespace even though they are distributed separately. Python uses PEP 420 namespace packages, so independently distributed artifacts must not collide on final module or resource paths.
 
 The canonical credential JSON definitions are located under:
 
 ```text
-credentials/core/intf/src/product/jsondefs/eu/algites/lib/security/credentials/core/
+credentials/core/model/src/product/jsondefs/eu/algites/lib/security/credentials/core/
 ```
 
 Build tools, CLI tools, AAC applications, catalog services, and other products may therefore use the same credential model without making the credential subsystem build-specific.

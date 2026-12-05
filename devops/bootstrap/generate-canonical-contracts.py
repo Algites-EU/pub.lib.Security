@@ -8,7 +8,7 @@ qualified Defs options and naming profiles to the same CLI used by
 
 Output files remain in the selected artifact's normal ``*.gen`` directories;
 private staging and generator ownership state remain under ``build/``.
-Neither this helper nor ``--check`` modifies ``*.extgen`` snapshots.
+Neither this helper nor ``--check`` modifies ``*.gen.boot`` snapshots.
 
 @author linhart1
 """

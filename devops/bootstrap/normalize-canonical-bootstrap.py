@@ -91,7 +91,7 @@ def normalize(text: str, language: str) -> str:
     """Normalize generated format metadata without mutating original sources."""
     # The immutable SDO bootstrap seed predates the canonical field-count rename.
     # Reconcile the seed to the schema-generated read contracts deterministically.
-    # These replacements apply only to the extgen promotion input; never to
+    # These replacements apply only to the gen.boot promotion input; never to
     # source schema parsers, tests, or the historical implementation.
     for old, new in (('min_occurs', 'min_item_count'),
                      ('max_occurs', 'max_item_count'),

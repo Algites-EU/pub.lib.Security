@@ -206,12 +206,16 @@ def _has_algites_catalog(checkout: Path) -> bool:
 
 def _add_source_paths(checkout: Path) -> None:
     """Add available Python sources and bundled naming catalog resources."""
-    # Include freshly generated Defs contracts for the separate SDO pass.
-    # Python's source bootstrap model must retain precedence over *.gen:
-    # insert python.extgen last, because each insertion goes to sys.path[0].
-    for source_kind in ('python', 'python.gen', 'python.extgen'):
+    # The source-mode generator runs on the persistent compiler ABI. It must
+    # not mix fresh contracts into that ABI. External sources remain additive.
+    for source_kind in ('python', 'python.extgen', 'python.gen', 'python.gen.boot'):
         for directory in sorted(checkout.rglob('src/product/' + source_kind)):
-            if not any(name in _SKIPPED for name in directory.relative_to(checkout).parts):
+            if any(name in _SKIPPED for name in directory.relative_to(checkout).parts):
+                continue
+            if source_kind == 'python.gen' and directory.with_name('python.gen.boot').is_dir():
+                continue
+            # Avoid duplicate registrations on the second (SDO) invocation.
+            if str(directory) not in sys.path:
                 sys.path.insert(0, str(directory))
     for directory in sorted(checkout.rglob('src/product/config')):
         if not any(name in _SKIPPED for name in directory.relative_to(checkout).parts):

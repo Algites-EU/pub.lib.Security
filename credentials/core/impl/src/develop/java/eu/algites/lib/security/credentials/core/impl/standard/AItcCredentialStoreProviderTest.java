@@ -54,6 +54,40 @@ public final class AItcCredentialStoreProviderTest {
         Assert.assertFalse(locStore.values.containsKey(AIcCredentialStoreProvider.CREDENTIAL_DOCUMENT_STORAGE_KEY));
     }
 
+    @Test
+    public void defaultConstructorDiscoversRegisteredStoreAndExplicitEmptyListDisablesDiscovery() throws Exception {
+        var locMetadata = java.nio.file.Files.createTempFile("algites-store-spi-", ".txt");
+        java.nio.file.Files.writeString(locMetadata, AIcDiscoveredStore.class.getName() + "\n");
+        var locOriginalLoader = Thread.currentThread().getContextClassLoader();
+        var locLoader = new ClassLoader(getClass().getClassLoader()) {
+            @Override public java.util.Enumeration<java.net.URL> getResources(String aName) throws java.io.IOException {
+                if (aName.equals("META-INF/services/" + AIiCredentialStore.class.getName()))
+                    return java.util.Collections.enumeration(List.of(locMetadata.toUri().toURL()));
+                return super.getResources(aName);
+            }
+        };
+        try {
+            Thread.currentThread().setContextClassLoader(locLoader);
+            Assert.assertEquals(new AIcCredentialStoreProvider().requireAvailableStore().getId(), "discovered");
+            Assert.assertTrue(new AIcCredentialStoreProvider(List.of()).getAvailableStore().isEmpty());
+        } finally {
+            Thread.currentThread().setContextClassLoader(locOriginalLoader);
+            java.nio.file.Files.deleteIfExists(locMetadata);
+        }
+    }
+
+    public static final class AIcDiscoveredStore implements AIiCredentialStore {
+        public AIcDiscoveredStore() { }
+        @Override public String getId() { return "discovered"; }
+        @Override public int getPriority() { return 100; }
+        @Override public AIcCredentialStoreAvailability getAvailability() {
+            return AIcCredentialStoreAvailability.available("test discovery store");
+        }
+        @Override public Optional<byte[]> read(String aStorageKey) { return Optional.empty(); }
+        @Override public void write(String aStorageKey, byte[] aValue) { throw new AssertionError("Unexpected write"); }
+        @Override public void delete(String aStorageKey) { throw new AssertionError("Unexpected delete"); }
+    }
+
     private static final class AIcMemoryStore implements AIiCredentialStore {
         private final String id;
         private final int priority;

@@ -8,7 +8,7 @@ The universal credential document is carried through `ALGITES_DEVOPS_BUILD_REPOS
 
 Credential enum values and document properties are intentionally distinct. Type/source enum values use lower snake case (`api_key`, `secret_content`), while Algites document properties use UpperCamelCase (`ApiKey`, `Username`, `Source`, `Value`).
 
-`credentials/core/intf` and `credentials/core/impl` are the first Algites artifacts in this repository to publish both Java and Python implementations. Both technologies use the same business namespace `eu.algites.lib.security.credentials.core`.
+`credentials/core/model`, `credentials/core/intf` and `credentials/core/impl` publish Java and Python products. The model owns all schema definitions and generated DO/SDO sources; `core/intf` exports the model. Both technologies use the same business namespace `eu.algites.lib.security.credentials.core`.
 
 The OS stores are currently Java-only. This is intentional: multi-TechnologyKind support is declared per artifact, not per repository, and additional Python store implementations can be added when a runtime use case requires them.
 
