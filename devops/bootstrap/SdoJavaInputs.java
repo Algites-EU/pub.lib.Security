@@ -91,6 +91,7 @@ public final class SdoJavaInputs {
     private boolean eligible(Contract aContract) {
         String locName = aContract.name();
         return !locName.startsWith("eu.algites.lib.data.dataobject")
+                && !locName.equals("eu.algites.lib.data.smartdataobject.AIiSdoValueSource")
                 && inherits(locName, READ, new HashSet<>())
                 && !inherits(locName, MUTABLE, new HashSet<>())
                 && (!inherits(locName, XML_NAMESPACE, new HashSet<>())

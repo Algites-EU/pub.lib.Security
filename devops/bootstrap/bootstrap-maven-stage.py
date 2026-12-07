@@ -17,6 +17,16 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 
+def gradle_flags(env) -> list[str]:
+    """Select daemon and refresh policy without disabling ordinary resolution."""
+    daemon = env.get('MODUSTRO_BOOTSTRAP_GRADLE_DAEMON') or '1'
+    refresh = env.get('MODUSTRO_BOOTSTRAP_REFRESH_DEPENDENCIES') or '0'
+    if daemon not in ('0', '1') or refresh not in ('0', '1'):
+        raise ValueError('Gradle daemon and refresh settings must be 0 or 1')
+    return (['--daemon' if daemon == '1' else '--no-daemon'] +
+            (['--refresh-dependencies'] if refresh == '1' else []))
+
+
 def modustro_local_maven() -> Path:
     explicit = os.environ.get('MODUSTRO_LOCAL_MAVEN_REPOSITORY')
     home = Path(os.environ.get('MODUSTRO_HOME') or Path.home() / '.modustro').expanduser()
@@ -279,7 +289,7 @@ tasks.register('verifyMavenLocal') {
 }
 ''', encoding='utf-8')
     command = ([gradle] if gradle != 'gradlew' else ['gradle'])
-    subprocess.run([*command, '--no-daemon', '--refresh-dependencies', '--project-dir', str(work),
+    subprocess.run([*command, *gradle_flags(os.environ), '--project-dir', str(work),
                     'verifyMavenLocal'], check=True, env={**os.environ, 'MODUSTRO_LOCAL_MAVEN_REPOSITORY': str(local_repo)})
 
 

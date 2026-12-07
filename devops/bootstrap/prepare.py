@@ -28,6 +28,11 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 import yaml
+from importlib.util import module_from_spec as _bound_module, spec_from_file_location as _bound_spec
+_bound_loader = _bound_spec('modustro_bootstrap_version_bounds', Path(__file__).with_name('version_bounds.py'))
+_bounds = _bound_module(_bound_loader)
+_bound_loader.loader.exec_module(_bounds)
+boundary_expression = _bounds.boundary_expression
 
 # Resources are discovered per artifact; bootstrap does not maintain a schema-kind
 # whitelist (a repository may introduce additional data formats).
@@ -134,9 +139,9 @@ def spec(requirement: dict | None, version: str) -> str:
         return f'=={exact}'
     result = []
     for key, comparator in (('Minimum', '>='), ('Maximum', '<=')):
-        if key not in requirement:
+        if requirement.get(key) is None:
             continue
-        raw = str(requirement[key])
+        raw = boundary_expression(requirement[key], key)
         if raw.startswith(('>=', '<=', '==', '>', '<')):
             result.append(raw)
         else:
@@ -159,8 +164,8 @@ def java_version(name: str, requirement: dict | None, preferred: dict[str, str] 
         return str(req['Exact'])
     if not req.get('Minimum') and not req.get('Maximum'):
         raise ValueError(f'Cannot determine Java dependency range for {name}: {req}')
-    minimum = str(req.get('Minimum') or '').strip()
-    maximum = str(req.get('Maximum') or '').strip()
+    minimum = (boundary_expression(req.get('Minimum'), 'Minimum') or '').strip()
+    maximum = (boundary_expression(req.get('Maximum'), 'Maximum') or '').strip()
     lower_exclusive = minimum.startswith('>') and not minimum.startswith('>=')
     upper_exclusive = maximum.startswith('<') and not maximum.startswith('<=')
     for op in ('>=', '<=', '>', '<', '=='):
@@ -311,6 +316,13 @@ def module_records(repository: Path, release: str, py_release: str) -> list[dict
     # determine which native products must be prepared and verified.
     lookup = {v['artifactId']: v for v in records}
     for record in records:
+        # A technology-neutral develop dependency can point to a Python-only
+        # artifact (e.g. a codegen helper used by the owning Python tests).
+        # It must not become an unresolvable Maven test dependency.
+        record['dependencies'] = [dep for dep in record['dependencies']
+            if not (dep['kind'] == 'project' and dep['configuration'].startswith('test')
+                    and dep['artifactId'] in lookup and not lookup[dep['artifactId']]['java']
+                    and lookup[dep['artifactId']]['python'])]
         for dep in record['dependencies']:
             if dep['kind'] != 'project':
                 continue
@@ -369,6 +381,22 @@ def restrict_to_selection(records: list[dict], java_release: str, python_release
                 updated.append(requirement)
         record['pythonDependencies'] = updated
     return records
+
+
+def allowed_abi_seed_ids(repository: Path) -> list[str]:
+    """Reuse the source resolver's validated compiler policies, including sibling owners."""
+    if os.environ.get('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') != '1':
+        return []
+    if os.environ.get('MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE') != 'source':
+        raise ValueError('Compiler ABI seeds require source dependency mode')
+    spec = spec_from_file_location('modustro_seed_policy_resolver',
+                                   Path(__file__).with_name('source-dependencies.py'))
+    resolver = module_from_spec(spec)
+    sys.modules[spec.name] = resolver
+    spec.loader.exec_module(resolver)
+    available = resolver.catalog(resolver.checkouts(repository.resolve()))
+    return sorted({identifier for program in resolver.compiler_bootstraps(available)
+                   for identifier in program.seed_ids})
 
 
 def stage_gradle(repository: Path, work: Path, records: list[dict], version: str) -> None:
@@ -436,10 +464,12 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
                   or any(rule.get('CliArtifactId') in selected_ids
                          for rule in policy.get('SourceCompilerBootstraps') or ()))
     build += '\nrootProject.ext.bootstrapSdoLegacy = ' + str(legacy_sdo).lower() + '\n'
+    build += '\nrootProject.ext.bootstrapAllowedAbiSeedArtifactIds = ' + json.dumps(allowed_abi_seed_ids(repository)) + '\n'
     build += '\nrootProject.ext.bootstrapSdoManifest = manifest\n' 
     build += 'apply from: ' + json.dumps(str((Path(__file__).parent / 'sdo-java.gradle').resolve())) + '\n'
     (stage / 'build.gradle').write_text(build, encoding='utf-8')
     (stage / 'release-version.txt').write_text(version + '\n', encoding='utf-8')
+    (stage / 'sdo-legacy.txt').write_text(str(legacy_sdo).lower() + '\n', encoding='utf-8')
 
 
 def python_source_dirs(native_source: Path, artifact_identifier: str) -> tuple[str, ...]:
@@ -785,6 +815,14 @@ def main() -> None:
         if not root.is_dir() or not root.is_relative_to(repository):
             raise ValueError(f'Invalid bootstrap root outside source repository: {root}')
         selected = [r for r in records if (repository / r['path']).is_relative_to(root)]
+        explicit = os.environ.get('MODUSTRO_BOOTSTRAP_SESSION_ARTIFACT_PATHS')
+        if explicit is not None:
+            requested = json.loads(explicit)
+            if not isinstance(requested, list) or not requested or len(set(requested)) != len(requested):
+                raise ValueError('Invalid session artifact selection')
+            selected = [r for r in selected if r['path'] in requested]
+            if {r['path'] for r in selected} != set(requested):
+                raise ValueError('Session selection contains an undeclared native artifact')
         if not selected:
             raise ValueError(f'No Java/Python source artifacts beneath {root}')
         records = restrict_to_selection(selected, args.version, release)

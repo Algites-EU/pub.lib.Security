@@ -4,22 +4,22 @@ from typing import TYPE_CHECKING
 from eu.algites.lib.security.credentials.core.aii_credential_profiles_inheritance_resolver import AIiCredentialProfilesInheritanceResolver
 from eu.algites.lib.data.smartdataobject.aix_sdo_merge_conflict_exception import AIxSdoMergeConflictException
 from eu.algites.lib.data.smartdataobject.aii_sdo_merge_policy import (
-    AIiSdoMergePolicy, AInSdoMergeListStrategy, AInSdoMergeMatchedItemStrategy)
+    AIiSdoMergePolicy, AIngListMergeStrategy_1, AIngValueMergeStrategy_1)
 
 if TYPE_CHECKING:
     from eu.algites.lib.security.credentials.core.impl.aicgd_credential_profiles_1 import AIcgdCredentialProfiles_1
 
 
 class _CredentialProfilesPolicy(AIiSdoMergePolicy):
-    def listStrategy(self, aPath: str, aMapped: bool) -> AInSdoMergeListStrategy:
+    def listStrategy(self, aPath: str, aMapped: bool) -> AIngListMergeStrategy_1:
         if aPath.endswith('EntryList'):
-            return AInSdoMergeListStrategy.REPLACE
-        return AInSdoMergeListStrategy.MERGE_BY_KEY if aMapped else AInSdoMergeListStrategy.APPEND_DISTINCT
+            return AIngListMergeStrategy_1.REPLACE_REFERENCE
+        return AIngListMergeStrategy_1.MERGE_ITEMS_MATCHING_KEY_PRESERVE_MISSING if aMapped else AIngListMergeStrategy_1.APPEND_DISTINCT_ITEMS
 
-    def objectStrategy(self, aPath: str):
-        from eu.algites.lib.data.smartdataobject.aii_sdo_merge_policy import AInSdoMergeObjectStrategy
-        return (AInSdoMergeObjectStrategy.REPLACE if aPath.endswith('.Configuration')
-                else AInSdoMergeObjectStrategy.RECURSIVE)
+    def valueStrategy(self, aPath: str):
+        from eu.algites.lib.data.smartdataobject.aii_sdo_merge_policy import AIngValueMergeStrategy_1
+        return (AIngValueMergeStrategy_1.REPLACE_VALUE if aPath.endswith('.Configuration')
+                else AIngValueMergeStrategy_1.MERGE_VALUE)
 
     def mergeKeyId(self, aPath: str) -> str | None:
         if aPath == 'ProfileList':
@@ -28,9 +28,9 @@ class _CredentialProfilesPolicy(AIiSdoMergePolicy):
             return 'ConfigurationEntryByName'
         return None
 
-    def matchedItemStrategy(self, aPath: str) -> AInSdoMergeMatchedItemStrategy:
-        return (AInSdoMergeMatchedItemStrategy.REPLACE if aPath.endswith('EntryList')
-                else AInSdoMergeMatchedItemStrategy.RECURSIVE)
+    def matchedItemValueStrategy(self, aPath: str) -> AIngValueMergeStrategy_1:
+        return (AIngValueMergeStrategy_1.REPLACE_VALUE if aPath.endswith('EntryList')
+                else AIngValueMergeStrategy_1.MERGE_VALUE)
 
 
 _POLICY = _CredentialProfilesPolicy()

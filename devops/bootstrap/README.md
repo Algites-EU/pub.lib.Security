@@ -2,7 +2,7 @@
 
 This `devops/bootstrap` directory is the common Algites/Modustro bootstrap
 implementation. The implementation is shared by `pub.lib.General`, `pub.tool.General`,
-`pub.lib.Security`, `pub.tool.Security`, and `pub.pltf.Modustro`; common
+`pub.lib.Security`, `pub.tool.Security`, `pub.pltf.Modustro`, and `pub.frmw.Aac`; common
 bootstrap files must remain byte-identical across repositories.
 
 Invoke `bash devops/bootstrap/bootstrap.sh --prepare-only` to build and verify
@@ -28,6 +28,44 @@ is now only a compatibility alias of the common descriptor-driven bootstrap;
 it cannot invoke `defs.old`. Likewise, `generators/code/regenerate_sources.py`
 retains its historical clean/list operations but delegates generation to the
 same standard Defs/SDO CLI. Removed legacy Defs implementations are never bootstrap backends.
+
+## Workspace bootstrap (recommended for a full source build)
+
+Place the six product checkouts and `pub.gov.Algites` side by side.
+From their common parent:
+
+```bash
+python3 pub.gov.Algites/devops/build/modustro/run-bootstrap-session.py --plan-only
+python3 pub.gov.Algites/devops/build/modustro/run-bootstrap-session.py --prepare-only
+# Instead of --prepare-only, use --upload to publish after successful tests.
+```
+
+The session resolves the union of the selected product and develop dependency
+closures once. Only product edges dictate production build order. Every final
+artifact is selected for one batch; only explicitly declared self-hosting ABI
+seeds have an intermediate, non-final publication. Compatible artifacts from
+one checkout share a Gradle task graph. Local products are published as they
+become available to consumers. After finalization Gradle runs the artifact's
+TestNG tests and invokes artifact-local pytest against exact session wheels in
+isolated environments. Tests do not recompile production source. A failure
+prevents remote publication. Independent verification tasks continue to report
+other failures. The session does not reuse success markers from an earlier run.
+
+The new entry point defaults to local preparation. Repeat `--repo /path/to/repo`
+to select a subset (its dependency closure is still built and tested; only
+explicitly selected owners are uploaded). `--include-governance` additionally
+calls the existing governance Builder bootstrap as an independent compatibility
+stage; its implementation is unchanged. The regular per-repository commands
+remain available and preserve their existing standalone behavior, including
+their separate dependency preparation semantics. Do not call each standalone
+bootstrap in a loop when a single workspace session is intended.
+
+Prerequisites: Python with PyYAML, packaging, setuptools and wheel, a compatible
+JDK/Gradle, and accessible third-party dependency repositories/caches. Session
+reports and exact publication manifests are under the first selected checkout's
+`build/run/workspace-bootstrap/session-*` (or the specified `--work-directory`).
+TestNG XML reports are under each verification project's `build/test-results/test`;
+pytest XML reports are in the session verification artifact folders.
 
 ## Shared infrastructure configuration
 
@@ -223,6 +261,10 @@ repository may omit this file. A self-hosting source compiler is selected by
 `CliArtifactId`, `SeedArtifactIds`, `TriggerArtifactIds` and
 `RebuildAfterCliArtifactIds`; no naming/SDO artifact IDs are embedded in the
 universal `source-dependencies.py`.
+During ABI seed preparation, the generated Gradle project derives its allowed
+seed IDs from the same validated compiler policies across source checkouts.
+The Java SDO task accepts exactly one declared seed artifact in source mode;
+no separate allowlist is maintained.
 
 `pub.tool.General` declares the complete Defs canonical-model seed at
 `generators/code/defscodegen/intf`, the artifact owning the source schemas.
@@ -273,3 +315,21 @@ runtime inputs. Running tests does not depend on generating a POM or publishing.
 ### Source root isolation
 
 `*.extgen` remains an additive, externally generated source root. `*.gen.boot` is a tracked, exclusive alternative to `*.gen` for the explicit bootstrap compiler ABI phase only. Standard builds and source-root discovery never include `*.gen.boot`. A final build uses fresh `*.gen`; promotion occurs only after successful artifact and local repository verification.
+
+
+### Gradle execution policy
+
+`MODUSTRO_BOOTSTRAP_GRADLE_DAEMON` defaults to `1` (persistent daemon;
+`0` selects a disposable execution). The bootstrap never stops a shared daemon.
+`MODUSTRO_BOOTSTRAP_REFRESH_DEPENDENCIES` defaults to `0` (ordinary Gradle
+resolution); `1` forces refresh. These options are inherited by prerequisite
+builds and workspace verification. Publication checksum checks remain enabled.
+
+### Explicit Defs generation inputs
+
+An optional `DefsInputPaths` mapping in `bootstrap-specializations.yml` selects
+schema files or subdirectories for a repository-relative artifact source branch
+(e.g. `some/artifact/src/product`). Entries are paths relative to that branch
+and start with a schema technology directory. Absent a mapping, all applicable
+schema roots are selected. Validation-only compatibility schemas can remain in
+the published resources and reference catalog without generating obsolete APIs.

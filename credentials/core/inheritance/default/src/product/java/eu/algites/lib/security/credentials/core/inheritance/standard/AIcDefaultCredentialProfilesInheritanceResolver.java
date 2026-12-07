@@ -1,9 +1,8 @@
 package eu.algites.lib.security.credentials.core.inheritance.standard;
 
 import eu.algites.lib.data.smartdataobject.AIiSdoMergePolicy;
-import eu.algites.lib.data.smartdataobject.AInSdoMergeListStrategy;
-import eu.algites.lib.data.smartdataobject.AInSdoMergeMatchedItemStrategy;
-import eu.algites.lib.data.smartdataobject.AInSdoMergeObjectStrategy;
+import eu.algites.lib.common.object.merging.AIngListMergeStrategy_1;
+import eu.algites.lib.common.object.merging.AIngValueMergeStrategy_1;
 import eu.algites.lib.data.smartdataobject.AIxSdoMergeConflictException;
 import eu.algites.lib.security.credentials.core.AIiCredentialProfilesInheritanceResolver;
 import eu.algites.lib.security.credentials.core.impl.AIcgdCredentialProfiles_1;
@@ -24,26 +23,26 @@ import java.util.List;
 public final class AIcDefaultCredentialProfilesInheritanceResolver
         implements AIiCredentialProfilesInheritanceResolver {
     private static final AIiSdoMergePolicy POLICY = new AIiSdoMergePolicy() {
-        @Override public AInSdoMergeListStrategy listStrategy(String aPath, boolean aMapped) {
+        @Override public AIngListMergeStrategy_1 listStrategy(String aPath, boolean aMapped) {
             // Security's XSD locates ConfigurationEntryByName on the enclosing
             // Configuration field. The generated EntryList currently has no
             // registered index; entries are merged explicitly before SDO merge.
-            if (aPath.endsWith("EntryList")) return AInSdoMergeListStrategy.REPLACE;
-            return aMapped ? AInSdoMergeListStrategy.MERGE_BY_KEY
-                          : AInSdoMergeListStrategy.APPEND_DISTINCT;
+            if (aPath.endsWith("EntryList")) return AIngListMergeStrategy_1.REPLACE_REFERENCE;
+            return aMapped ? AIngListMergeStrategy_1.MERGE_ITEMS_MATCHING_KEY_PRESERVE_MISSING
+                          : AIngListMergeStrategy_1.APPEND_DISTINCT_ITEMS;
         }
-        @Override public AInSdoMergeObjectStrategy objectStrategy(String aPath) {
+        @Override public AIngValueMergeStrategy_1 valueStrategy(String aPath) {
             return aPath.endsWith(".Configuration")
-                    ? AInSdoMergeObjectStrategy.REPLACE : AInSdoMergeObjectStrategy.RECURSIVE;
+                    ? AIngValueMergeStrategy_1.REPLACE_VALUE : AIngValueMergeStrategy_1.MERGE_VALUE;
         }
         @Override public String mergeKeyId(String aPath) {
             if (aPath.equals("ProfileList")) return "UniqueProfileId";
             if (aPath.endsWith("EntryList")) return "ConfigurationEntryByName";
             return null;
         }
-        @Override public AInSdoMergeMatchedItemStrategy matchedItemStrategy(String aPath) {
-            return aPath.endsWith("EntryList") ? AInSdoMergeMatchedItemStrategy.REPLACE
-                                               : AInSdoMergeMatchedItemStrategy.RECURSIVE;
+        @Override public AIngValueMergeStrategy_1 matchedItemValueStrategy(String aPath) {
+            return aPath.endsWith("EntryList") ? AIngValueMergeStrategy_1.REPLACE_VALUE
+                                               : AIngValueMergeStrategy_1.MERGE_VALUE;
         }
     };
 

@@ -8,6 +8,7 @@ artifact descriptors, never from hard-coded repository or artifact lists.
 from __future__ import annotations
 
 import argparse
+import json
 from dataclasses import dataclass
 import os
 import re
@@ -16,6 +17,11 @@ import subprocess
 import sys
 
 import yaml
+from importlib.util import module_from_spec as _bound_module, spec_from_file_location as _bound_spec
+_bound_loader = _bound_spec('modustro_bootstrap_version_bounds', Path(__file__).with_name('version_bounds.py'))
+_bounds = _bound_module(_bound_loader)
+_bound_loader.loader.exec_module(_bounds)
+boundary_expression = _bounds.boundary_expression
 
 SKIP = frozenset({'.git', '.gradle', 'build', 'node_modules', '.venv', '__pycache__', '.pytest_cache', 'devops.orig'})
 
@@ -177,7 +183,7 @@ def compatible_version(actual: str, requirements: dict) -> bool:
     for key, default in (('Minimum', '>='), ('Maximum', '<=')):
         if requirements.get(key) is None:
             continue
-        value = str(requirements[key])
+        value = boundary_expression(requirements[key], key)
         match = re.fullmatch(r'(>=|<=|>|<|==)?\s*(.+)', value)
         if not match:
             raise ValueError(f'Invalid {key} requirement: {value}')
@@ -191,10 +197,14 @@ def compatible_version(actual: str, requirements: dict) -> bool:
     return True
 
 
-def resolve(repository: Path, root: Path, available: dict[str, Artifact]) -> tuple[list[Artifact], set[str]]:
+def resolve(repository: Path, root: Path, available: dict[str, Artifact], *, selected_paths: set[str] | None = None) -> tuple[list[Artifact], set[str]]:
     roots = [item for item in available.values()
              if item.repository == repository and (root == repository or
                (item.repository / item.relative).is_relative_to(root))]
+    if selected_paths is not None:
+        roots = [item for item in roots if item.relative.as_posix() in selected_paths]
+        if {item.relative.as_posix() for item in roots} != selected_paths:
+            raise ValueError("Unknown session artifact path")
     if not roots:
         raise ValueError(f'No Java/Python source artifacts beneath {root}')
     selected = {item.identifier for item in roots}
@@ -309,12 +319,21 @@ def owns_compiler_root(program: SourceCompilerBootstrap,
                for name in roots if (item := available.get(name)) is not None)
 
 
-def build_prerequisite(artifact: Artifact, *, seed: bool = False) -> None:
+def build_prerequisite(artifact: Artifact, *, seed: bool = False,
+                       finalize_seed: bool = False) -> None:
+    if seed and finalize_seed:
+        raise ValueError("An ABI seed cannot be created and finalized in the same invocation")
     command = ['bash', str(artifact.repository / 'devops/bootstrap/bootstrap.sh'),
                '--root', artifact.relative.as_posix(), '--prepare-only']
     env = dict(os.environ, MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE='source',
                MODUSTRO_BOOTSTRAP_SOURCE_PREREQUISITES_READY='1')
     env.pop('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED', None)
+    env.pop('MODUSTRO_BOOTSTRAP_SESSION_FINALIZE_SEED', None)
+    if finalize_seed:
+        # The newly built compiler needs its own ABI seed at runtime, even
+        # while the artifact being generated excludes its old publication
+        # from the SDO input classpath. Scope the exception to this artifact.
+        env['MODUSTRO_BOOTSTRAP_SESSION_FINALIZE_SEED'] = artifact.identifier
     # An invocation's UUID and cleanup policy must not leak into the next
     # repository's independent self-hosting policy.
     if artifact.repository.resolve() != Path(__file__).resolve().parents[2]:
@@ -334,12 +353,13 @@ def build_prerequisite(artifact: Artifact, *, seed: bool = False) -> None:
                        cwd=artifact.repository, env=env, check=True)
         env['MODUSTRO_BOOTSTRAP_SDO_ABI_SEED'] = '1'
     print(f"Building source prerequisite {artifact.identifier}" +
-          (' (Defs-only compiler ABI seed)' if seed else ''), flush=True)
+          (' (Defs-only compiler ABI seed)' if seed else
+           ' (finalize compiler ABI seed)' if finalize_seed else ''), flush=True)
     subprocess.run(command, cwd=artifact.repository, env=env, check=True)
 
 
 def prepare_compiler(program: SourceCompilerBootstrap,
-                     available: dict[str, Artifact]) -> None:
+                     available: dict[str, Artifact]) -> tuple[set[str], set[str]]:
     """Build one self-hosted CLI from seed contracts and regenerate its own API.
 
     Bootstrap seed selection comes exclusively from the owning repository's
@@ -348,15 +368,23 @@ def prepare_compiler(program: SourceCompilerBootstrap,
     """
     cli = program.cli
     prerequisites, _ = resolve(cli.repository, cli.repository / cli.relative, available)
+    final: set[str] = set()
+    seeds: set[str] = set()
     for artifact in prerequisites:
-        build_prerequisite(artifact, seed=artifact.identifier in program.seed_ids)
+        is_seed = artifact.identifier in program.seed_ids
+        build_prerequisite(artifact, seed=is_seed)
+        (seeds if is_seed else final).add(artifact.identifier)
     build_prerequisite(cli)
+    final.add(cli.identifier)
     # Once the new generator CLI exists, replace explicitly declared ABI-only
     # publications with their complete freshly generated interface artifacts.
     required = {artifact.identifier for artifact in prerequisites}
     for identifier in program.rebuild_ids:
         if identifier in required:
-            build_prerequisite(available[identifier])
+            build_prerequisite(available[identifier], finalize_seed=True)
+            seeds.discard(identifier)
+            final.add(identifier)
+    return final, seeds
 
 
 def main() -> None:
@@ -370,14 +398,17 @@ def main() -> None:
     if not root.is_relative_to(repository):
         raise ValueError(f'Source root must be inside its repository: {root}')
     available = catalog(checkouts(repository))
-    todo, groups = resolve(repository, root, available)
+    explicit = os.environ.get('MODUSTRO_BOOTSTRAP_SESSION_ARTIFACT_PATHS')
+    selected_paths = set(json.loads(explicit)) if explicit is not None else None
+    todo, groups = resolve(repository, root, available, selected_paths=selected_paths)
     if args.action == 'groups':
         print(','.join(sorted(groups)))
         return
     if args.action == 'identifiers':
         selected = [item.identifier for item in available.values()
                     if item.repository == repository and (root == repository or
-                        (item.repository / item.relative).is_relative_to(root))]
+                        (item.repository / item.relative).is_relative_to(root))
+                    and (selected_paths is None or item.relative.as_posix() in selected_paths)]
         print(','.join(sorted(set(selected) | {item.identifier for item in todo})))
         return
     print(f'Source prerequisites: {len(todo)} artifact(s) for {root.relative_to(repository)}', flush=True)
@@ -391,11 +422,16 @@ def main() -> None:
                      (item.repository / item.relative).is_relative_to(root))}
         programs = compiler_bootstraps(available)
         seeded_for_this_root: set[str] = set()
+        prepared_final: set[str] = set()
+        prepared_seeds: set[str] = set()
         for program in programs:
             generator_root = owns_compiler_root(program, roots, available)
             if not generator_root and program.trigger_ids.intersection(identifiers | roots):
                 # Build the source compiler before generating its consumers.
-                prepare_compiler(program, available)
+                final, seeds = prepare_compiler(program, available)
+                prepared_final.update(final)
+                prepared_seeds.update(seeds)
+                prepared_seeds.difference_update(prepared_final)
                 # A selected API interface already received its complete
                 # publication after the compiler came online.
                 if any(identifier in roots for identifier in program.rebuild_ids):
@@ -403,7 +439,13 @@ def main() -> None:
             if generator_root:
                 seeded_for_this_root.update(program.seed_ids)
         for artifact in todo:
-            build_prerequisite(artifact, seed=artifact.identifier in seeded_for_this_root)
+            if artifact.identifier in prepared_final:
+                print(f"Reusing prepared source prerequisite {artifact.identifier}", flush=True)
+                continue
+            if artifact.identifier in prepared_seeds:
+                build_prerequisite(artifact, finalize_seed=True)
+            else:
+                build_prerequisite(artifact, seed=artifact.identifier in seeded_for_this_root)
 
 
 

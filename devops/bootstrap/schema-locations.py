@@ -41,9 +41,12 @@ def selected_artifacts(repository: Path, root: Path):
     """Return selected and transitively required Modustro artifact descriptors."""
     graph = load_dependencies_script(repository)
     available = graph.catalog(graph.checkouts(repository))
-    prerequisites, _ = graph.resolve(repository, root, available)
+    explicit = os.environ.get('MODUSTRO_BOOTSTRAP_SESSION_ARTIFACT_PATHS')
+    selected_paths = set(json.loads(explicit)) if explicit is not None else None
+    prerequisites, _ = graph.resolve(repository, root, available, selected_paths=selected_paths)
     own = [artifact for artifact in available.values() if artifact.repository == repository and
-           (root == repository or (artifact.repository / artifact.relative).is_relative_to(root))]
+           (root == repository or (artifact.repository / artifact.relative).is_relative_to(root))
+           and (selected_paths is None or artifact.relative.as_posix() in selected_paths)]
     # The product dependency graph covers compiled/runtime APIs.  Some schema
     # imports are needed only while generating code (e.g. XML annotation
     # vocabularies) and therefore have develop_* rather than product_* usage.

@@ -57,14 +57,14 @@ def generateJavaSdo = { candidates, boolean legacy ->
                 toolClasspath = files(cliProject.sourceSets.main.runtimeClasspath)
             } else {
                 def dependency = dependencies.create('eu.algites.tool.codegen:pub.tool.General_generators.code.sdocodegen.cli:' +
-                        (System.getenv('MODUSTRO_BOOTSTRAP_NATIVE_VERSION') ?: '1.1-SNAPSHOT'))
+                        (System.getenv('MODUSTRO_BOOTSTRAP_SDO_TOOL_VERSION') ?: '1.1-SNAPSHOT'))
                 toolClasspath = files(configurations.detachedConfiguration(dependency))
             }
             if (legacy && profileProject != null) {
                 toolClasspath += files(profileProject.sourceSets.main.runtimeClasspath)
             } else {
                 def dependency = dependencies.create('eu.algites.tool.codegen:pub.tool.General_generators.code.profile.algites:' +
-                        (System.getenv('MODUSTRO_BOOTSTRAP_NATIVE_VERSION') ?: '1.1-SNAPSHOT'))
+                        (System.getenv('MODUSTRO_BOOTSTRAP_SDO_TOOL_VERSION') ?: '1.1-SNAPSHOT'))
                 toolClasspath += files(configurations.detachedConfiguration(dependency))
             }
             // A source prerequisite can be building sdocodegen.intf itself. The
@@ -282,6 +282,7 @@ def generateJavaSdo = { candidates, boolean legacy ->
                         def candidate = Class.forName(className, false, binaryLoader)
                         if (candidate.isInterface()
                                 && !candidate.packageName.startsWith('eu.algites.lib.data.dataobject')
+                                && candidate.name != 'eu.algites.lib.data.smartdataobject.AIiSdoValueSource'
                                 && readMarker != null && readMarker.isAssignableFrom(candidate)
                                 && (mutableMarker == null || !mutableMarker.isAssignableFrom(candidate))
                                 && !(xmlNamespaceMarker != null
@@ -307,7 +308,11 @@ def generateJavaSdo = { candidates, boolean legacy ->
             // module's own runtime has proved that generation is necessary.
             // Ordinary prerequisite interfaces do not need the SDO engine.
             def toolClasspath = resolveToolClasspath()
-            def toolFiles = toolClasspath.files.findAll { !ownPublishedJar(it) }
+            // Finalizing the compiler API requires its temporary ABI to
+            // execute the already-built compiler. It is not an input contract:
+            // the CLI receives the exact new source/contract selection below.
+            def finalizingSeed = System.getenv('MODUSTRO_BOOTSTRAP_SESSION_FINALIZE_SEED') == entry.artifactId
+            def toolFiles = toolClasspath.files.findAll { finalizingSeed || !ownPublishedJar(it) }
             binaryClasspath += files(toolFiles)
             // Gradle classpath FileCollections include optional output folders
             // such as build/resources/main even when no resource task created
@@ -518,14 +523,11 @@ if (generationPhase) {
             doLast {
         if (System.getenv('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') == '1') {
             def ids = bootstrapSdoManifest.collect { it.artifactId }.toSet()
-            def allowed = [
-                'pub.lib.General_naming.convention.intf',
-                'pub.tool.General_generators.code.sdocodegen.intf'
-            ].toSet()
+            def allowed = rootProject.ext.bootstrapAllowedAbiSeedArtifactIds.toSet()
             if (ids.size() != 1 || !allowed.containsAll(ids) ||
                     System.getenv('MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE') != 'source') {
                 throw new GradleException('Defs-only SDO ABI seed is permitted only for '
-                        + 'the naming conventions or SDO Codegen API source artifact')
+                        + 'a single artifact declared in SourceCompilerBootstraps.SeedArtifactIds')
             }
             logger.lifecycle('SDO Java: temporary ' + ids.first() + ' compiler ABI; '
                     + 'deferring SDO generation until the source SDO Codegen CLI is built')

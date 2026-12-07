@@ -15,6 +15,7 @@ unchanged.  --check and --prune-seed only inspect existing snapshots.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import os
 from pathlib import Path
@@ -55,9 +56,28 @@ def _source_files(root: Path, language: str) -> dict[str, Path]:
 def _symbol(data: bytes, language: str) -> str:
     """Identify a generated type for coverage and cross-language parity checks."""
     source = data.decode('utf-8')
+    if language == 'python':
+        # Enum code containers are module-local helper classes, attached to
+        # the public enum after its declaration (Enum.CONST = CONST).
+        # Identify the actual contract independently of the helper's name.
+        tree = ast.parse(source)
+        classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+        helpers = set()
+        for node in tree.body:
+            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Name):
+                continue
+            for target in node.targets:
+                if (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
+                        and target.value.id in classes and node.value.id in classes
+                        and target.value.id != node.value.id and target.attr == node.value.id):
+                    helpers.add(node.value.id)
+        contracts = classes - helpers
+        if len(contracts) != 1:
+            raise RuntimeError('Cannot identify a unique generated Python declaration: '
+                               + str(sorted(contracts)))
+        return next(iter(contracts))
     pattern = (r'(?m)^public\s+(?:(?:sealed|non-sealed|abstract|final)\s+)*'
-               r'(?:interface|class|enum|record)\s+(\w+)\b'
-               if language == 'java' else r'(?m)^class\s+(\w+)\b')
+               r'(?:interface|class|enum|record)\s+(\w+)\b')
     match = re.search(pattern, source)
     if not match:
         raise RuntimeError('Cannot identify a generated ' + language + ' declaration')
