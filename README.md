@@ -228,7 +228,7 @@ See:
 
 ### Generated schema contracts
 
-Schema-owned `SCHEMA_FIELD_NAME__*` constants are declared on generated interface
+Schema-owned `SCHEMA_FIELD_NAME___*` constants are declared on generated interface
 contracts in the same package path as the canonical schema. Contracts and enums
 are generated in `coreintf`; concrete dataclasses/records are generated in
 `coreimpl`. Generated `.gen` and `.extgen` trees are ignored by Git and must never
