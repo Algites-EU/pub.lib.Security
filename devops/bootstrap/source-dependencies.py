@@ -334,14 +334,10 @@ def build_prerequisite(artifact: Artifact, *, seed: bool = False,
         # while the artifact being generated excludes its old publication
         # from the SDO input classpath. Scope the exception to this artifact.
         env['MODUSTRO_BOOTSTRAP_SESSION_FINALIZE_SEED'] = artifact.identifier
-    # An invocation's UUID and cleanup policy must not leak into the next
-    # repository's independent self-hosting policy.
+    # An invocation's UUID must not leak into the next repository.
     if artifact.repository.resolve() != Path(__file__).resolve().parents[2]:
         env.pop('MODUSTRO_BOOTSTRAP_FRESH_GENERATION', None)
         env.pop('MODUSTRO_BOOTSTRAP_RUN_ID', None)
-        # Never reuse a caller's generated-source cleanup setting in another
-        # checkout: that checkout owns its default policy.
-        env.pop('MODUSTRO_CODEGEN_CLEANUP_OUTPUT_FOLDER_BEFORE_GENERATION', None)
     if seed:
         # Artifact-local seed checking is entirely declarative. An ordinary
         # repository has no configured phase and needs no exception here.

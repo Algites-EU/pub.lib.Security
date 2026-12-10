@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Repository-scoped cleanup of native generated sources for all bootstraps.
 
-Only `src/<source-branch>/{java,python}.gen` is managed by this interim
-bootstrap. Other technology roots, including `config.gen`, are retained.
+All immediate `src/<source-branch>/*.gen` directories are managed.
+Keep empty roots as generation opt-in markers; preserve seed and external roots.
 No repository-relative path or symlink may escape the selected source root.
 """
 from __future__ import annotations
@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import shutil
 
-TECHNOLOGIES = frozenset({'java.gen', 'python.gen'})
 IGNORED = frozenset({'.git', 'build', '.gradle', '.venv', 'node_modules', '__pycache__', '.pytest_cache'})
 
 
@@ -61,8 +60,9 @@ def generated_directories(repository: Path, selected: Path) -> list[Path]:
             for branch in directory.iterdir():
                 if branch.name not in ('product', 'develop') or not branch.is_dir() or branch.is_symlink():
                     continue
-                for language in TECHNOLOGIES:
-                    candidate = branch / language
+                for candidate in branch.iterdir():
+                    if not candidate.name.endswith('.gen'):
+                        continue
                     if candidate.is_symlink():
                         raise ValueError(f'Refusing symlinked generated directory: {candidate}')
                     if candidate.is_dir():
@@ -70,7 +70,7 @@ def generated_directories(repository: Path, selected: Path) -> list[Path]:
                             raise ValueError(f'Generated directory escapes bootstrap root: {candidate}')
                         roots.append(candidate)
         directories[:] = [name for name in directories
-                          if name not in IGNORED and not name.endswith('.gen.boot')
+                          if name not in IGNORED and not name.endswith(('.gen', '.gen.boot', '.extgen'))
                           and not (directory / name).is_symlink()]
     return sorted(set(roots))
 

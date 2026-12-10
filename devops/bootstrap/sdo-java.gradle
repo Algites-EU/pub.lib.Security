@@ -413,8 +413,7 @@ def generateJavaSdo = { candidates, boolean legacy ->
                     '--sdo-codegen-naming-convention:java=algites-java-sdocodegen-standard_1',
                     '--codegen-validate-one-input-at-a-time-only=' +
                         (System.getenv('MODUSTRO_CODEGEN_VALIDATE_ONE_INPUT_AT_A_TIME_ONLY') ?: 'false'),
-                    '--cleanup-output-folder-before-generation=' +
-                        (System.getenv('MODUSTRO_CODEGEN_CLEANUP_OUTPUT_FOLDER_BEFORE_GENERATION') ?: 'false')
+                    '--cleanup-output-folder-before-generation=false'
             ]
             // An input class list is an exact selection, whereas supplying a
             // binary directory as --sdo-input-paths causes the CLI to scan all

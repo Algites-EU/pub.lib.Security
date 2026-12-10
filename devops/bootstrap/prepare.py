@@ -37,7 +37,7 @@ boundary_expression = _bounds.boundary_expression
 # Resources are discovered per artifact; bootstrap does not maintain a schema-kind
 # whitelist (a repository may introduce additional data formats).
 CODE_SOURCE_DIRS = {'java', 'java.extgen', 'java.gen',
-                    'python', 'python.extgen', 'python.gen'}
+                    'python', 'python.extgen', 'python.gen', 'kotlin'}
 
 
 def source_config_dirs(artifact_root: Path, scope: str, technology: str) -> list[str]:
@@ -457,7 +457,7 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
                             if dep.get('modustro') and dep['kind'] == 'external'}
                            | {group for group in os.environ.get('MODUSTRO_BOOTSTRAP_SOURCE_GROUPS', '').split(',')
                               if group})
-    build = '''import groovy.json.JsonSlurper\n\ndef manifest = new JsonSlurper().parse(new File(rootProject.projectDir, 'modules.json'))\ndef configByProject = manifest.collectEntries { [(it.project): it] }\nrootProject.ext.bootstrapRemoteModustroGroups = __MODUSTRO_REMOTE_GROUP_IDS__\ndef outputRoot = new File(System.getenv('MODUSTRO_BOOTSTRAP_NATIVE_OUTPUT') ?: rootProject.projectDir)\nlayout.buildDirectory.set(new File(outputRoot, 'gradle-build/root'))\nsubprojects { project ->\n    def config = configByProject[project.name]\n    if (config == null) throw new GradleException("Missing bootstrap configuration: ${project.name}")\n    project.layout.buildDirectory.set(new File(outputRoot, 'gradle-build/modules/' + project.name))\n    apply plugin: 'java-library'\n    apply plugin: 'maven-publish'\n    group = config.groupId\n    version = System.getenv('MODUSTRO_BOOTSTRAP_NATIVE_VERSION') ?: 'unspecified'\n    repositories {\n        def bootstrapMode = System.getenv('MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE') ?: 'remote'\n        def sourceRepository = System.getenv('MODUSTRO_LOCAL_MAVEN_REPOSITORY') ?: new File(System.getenv('MODUSTRO_HOME') ?: new File(System.getProperty('user.home'), '.modustro').path, 'artifact-repos/java/maven')\n        if (bootstrapMode == 'source' && !rootProject.ext.bootstrapRemoteModustroGroups.isEmpty()) {\n            // Never resolve Modustro sources from Maven Central or stale remote snapshots.\n            exclusiveContent {\n                forRepository { maven { name = 'modustro-sources-only'; url = uri(sourceRepository) } }\n                filter { rootProject.ext.bootstrapRemoteModustroGroups.each { includeGroup(it) } }\n            }\n        } else if (bootstrapMode != 'remote') maven { name = 'modustro-local'; url = uri(sourceRepository) }\n        if (bootstrapMode == 'remote') maven {\n            name = 'modustro-remote'\n            url = uri(System.getenv('MODUSTRO_BOOTSTRAP_REMOTE_MAVEN_URL'))\n            // Do not filter this repository by direct dependency groups: published\n            // Modustro POMs can bring transitive dependencies from other groups.\n            // Maven Central below remains a fallback for unrelated libraries.\n        }\n        mavenCentral()\n    }\n    if (!config.kotlinCompilation) java { withSourcesJar() }\n    tasks.withType(JavaCompile).configureEach { options.release = Integer.parseInt(System.getenv('MODUSTRO_BOOTSTRAP_JAVA_RELEASE')) }\n    sourceSets {\n        main {\n            // A repository's explicit specialization may require exclusive
+    build = '''import groovy.json.JsonSlurper\n\ndef manifest = new JsonSlurper().parse(new File(rootProject.projectDir, 'modules.json'))\ndef configByProject = manifest.collectEntries { [(it.project): it] }\nrootProject.ext.bootstrapRemoteModustroGroups = __MODUSTRO_REMOTE_GROUP_IDS__\ndef outputRoot = new File(System.getenv('MODUSTRO_BOOTSTRAP_NATIVE_OUTPUT') ?: rootProject.projectDir)\nlayout.buildDirectory.set(new File(outputRoot, 'gradle-build/root'))\nsubprojects { project ->\n    def config = configByProject[project.name]\n    if (config == null) throw new GradleException("Missing bootstrap configuration: ${project.name}")\n    project.layout.buildDirectory.set(new File(outputRoot, 'gradle-build/modules/' + project.name))\n    apply plugin: 'java-library'\n    apply plugin: 'maven-publish'\n    group = config.groupId\n    version = System.getenv('MODUSTRO_BOOTSTRAP_NATIVE_VERSION') ?: 'unspecified'\n    repositories {\n        def bootstrapMode = System.getenv('MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE') ?: 'remote'\n        def sourceRepository = System.getenv('MODUSTRO_LOCAL_MAVEN_REPOSITORY') ?: new File(System.getenv('MODUSTRO_HOME') ?: new File(System.getProperty('user.home'), '.modustro').path, 'artifact-repos/java/maven')\n        if (bootstrapMode == 'source' && !rootProject.ext.bootstrapRemoteModustroGroups.isEmpty()) {\n            // Never resolve Modustro sources from Maven Central or stale remote snapshots.\n            exclusiveContent {\n                forRepository { maven { name = 'modustro-sources-only'; url = uri(sourceRepository) } }\n                filter { rootProject.ext.bootstrapRemoteModustroGroups.each { includeGroup(it) } }\n            }\n        } else if (bootstrapMode != 'remote') maven { name = 'modustro-local'; url = uri(sourceRepository) }\n        if (bootstrapMode == 'remote') maven {\n            name = 'modustro-remote'\n            url = uri(System.getenv('MODUSTRO_BOOTSTRAP_REMOTE_MAVEN_URL'))\n            // Do not filter this repository by direct dependency groups: published\n            // Modustro POMs can bring transitive dependencies from other groups.\n            // Maven Central below remains a fallback for unrelated libraries.\n        }\n        mavenCentral()\n    }\n    tasks.withType(JavaCompile).configureEach { options.release = Integer.parseInt(System.getenv('MODUSTRO_BOOTSTRAP_JAVA_RELEASE')) }\n    sourceSets {\n        main {\n            // A repository's explicit specialization may require exclusive
             // compilation from either the seed tree OR completed generated
             // output. Never compile duplicate FQCNs from both roots.
             def completionPatterns = config.javaGeneratedCompletionPatterns ?: []
@@ -477,7 +477,7 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
                 java.srcDirs = ['src/product/java', 'src/product/java.extgen', 'src/product/java.gen']
             }
             // Explicitly ignore stale historical SDO files after overlay extraction.
-            java.exclude '**/eu/algites/tool/codegen/sdo/old/**'\n            resources.srcDirs = __MODUSTRO_RESOURCE_SOURCE_DIRS__\n        }\n        test {\n            java.srcDirs = ['src/develop/java', 'src/develop/java.extgen', 'src/develop/java.gen']\n            resources.srcDirs = config.developResourceDirs\n        }\n    }\n    dependencies {\n        // Java tests are TestNG tests, not runnable main() classes.\n        testImplementation 'org.testng:testng:7.10.2' \n        config.dependencies.each { d ->\n            if (d.kind == 'project') {\n                add(d.configuration, rootProject.project(':' + d.target))\n            } else {\n                add(d.configuration, d.target)\n            }\n        }\n    }\n    tasks.withType(Test).configureEach { useTestNG() }\n    // Generic Java integration-test inputs belong to the generated build.\n    def locRuntime = configurations.runtimeClasspath\n    def locDependencyNames = { aConfiguration ->\n        configurations.getByName(aConfiguration).allDependencies.findAll {\n            it instanceof org.gradle.api.artifacts.ModuleDependency\n        }.collect { aDependency ->\n            if (aDependency instanceof org.gradle.api.artifacts.ProjectDependency) {\n                def locTarget = rootProject.project(aDependency.path)\n                return configByProject[locTarget.name]?.artifactId ?: aDependency.name\n            }\n            aDependency.name\n        }.unique().sort().join(',')\n    }\n    tasks.withType(Test).configureEach {\n        inputs.property('modustroApiDependencies', { locDependencyNames('apiElements') })\n        inputs.property('modustroRuntimeDependencies', { locDependencyNames('runtimeElements') })\n        inputs.files(locRuntime).withPropertyName('modustroRuntimeArtifacts')\n        doFirst {\n            systemProperty('modustro.test.apiDependencies', locDependencyNames('apiElements'))\n            systemProperty('modustro.test.runtimeDependencies', locDependencyNames('runtimeElements'))\n            systemProperty('modustro.test.runtimeArtifacts', locRuntime.files.collect {\n                it.absolutePath\n            }.sort().join(File.pathSeparator))\n        }\n    }\n    publishing {\n        publications {\n            mavenJava(MavenPublication) {\n                from components.java\n                artifactId = config.artifactId\n            }\n        }\n        repositories {\n            maven { name = 'Bootstrap'; url = uri(new File(outputRoot, 'maven-repository')) }\n        }\n    }\n}\n'''
+            java.exclude '**/eu/algites/tool/codegen/sdo/old/**'\n            resources.srcDirs = __MODUSTRO_RESOURCE_SOURCE_DIRS__\n        }\n        test {\n            java.srcDirs = ['src/develop/java', 'src/develop/java.extgen', 'src/develop/java.gen']\n            resources.srcDirs = config.developResourceDirs\n        }\n    }\n    dependencies {\n        // Java tests are TestNG tests, not runnable main() classes.\n        testImplementation 'org.testng:testng:7.10.2' \n        config.dependencies.each { d ->\n            if (d.kind == 'project') {\n                add(d.configuration, rootProject.project(':' + d.target))\n            } else {\n                add(d.configuration, d.target)\n            }\n        }\n    }\n    tasks.withType(Test).configureEach { useTestNG() }\n    // Generic Java integration-test inputs belong to the generated build.\n    def locRuntime = configurations.runtimeClasspath\n    def locDependencyNames = { aConfiguration ->\n        configurations.getByName(aConfiguration).allDependencies.findAll {\n            it instanceof org.gradle.api.artifacts.ModuleDependency\n        }.collect { aDependency ->\n            if (aDependency instanceof org.gradle.api.artifacts.ProjectDependency) {\n                def locTarget = rootProject.project(aDependency.path)\n                return configByProject[locTarget.name]?.artifactId ?: aDependency.name\n            }\n            aDependency.name\n        }.unique().sort().join(',')\n    }\n    tasks.withType(Test).configureEach {\n        inputs.property('modustroApiDependencies', { locDependencyNames('apiElements') })\n        inputs.property('modustroRuntimeDependencies', { locDependencyNames('runtimeElements') })\n        inputs.files(locRuntime).withPropertyName('modustroRuntimeArtifacts')\n        doFirst {\n            systemProperty('modustro.test.apiDependencies', locDependencyNames('apiElements'))\n            systemProperty('modustro.test.runtimeDependencies', locDependencyNames('runtimeElements'))\n            systemProperty('modustro.test.runtimeArtifacts', locRuntime.files.collect {\n                it.absolutePath\n            }.sort().join(File.pathSeparator))\n        }\n    }\n    // Publish the Java component sources variant for both Java and Kotlin JVM artifacts.\n    java { withSourcesJar() }\n    publishing {\n        publications {\n            mavenJava(MavenPublication) {\n                from components.java\n                artifactId = config.artifactId\n            }\n        }\n        repositories {\n            maven { name = 'Bootstrap'; url = uri(new File(outputRoot, 'maven-repository')) }\n        }\n    }\n}\n'''
     if any(r.get('kotlinCompilation') for r in java_modules):
         build = """buildscript {
     repositories { mavenCentral(); gradlePluginPortal() }
@@ -485,7 +485,7 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
 }
 """ + build.replace("import groovy.json.JsonSlurper\n", "", 1)
         build = "import groovy.json.JsonSlurper\n" + build
-        build = build.replace("    apply plugin: 'java-library'", """    apply plugin: 'java-library'
+        build = build.replace("    dependencies {\n        // Java tests", """    // Java source sets must be established before Kotlin attaches to them.
     if (config.kotlinCompilation) {
         apply plugin: 'org.jetbrains.kotlin.jvm'
         def release = Integer.parseInt(System.getenv('MODUSTRO_BOOTSTRAP_JAVA_RELEASE'))
@@ -498,9 +498,15 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
         kotlin.sourceSets.main.kotlin.setSrcDirs(['src/product/kotlin', generated])
         kotlin.sourceSets.test.kotlin.setSrcDirs(['src/develop/kotlin', 'src/develop/kotlin.gen'])
         tasks.named('compileKotlin').configure {
+            source(sourceSets.main.java)
             dependsOn(tasks.matching { it.name == 'bootstrapGenerateSdoJava' })
         }
-    }""", 1)
+        tasks.named('compileTestKotlin').configure {
+            source(sourceSets.test.java)
+        }
+    }
+    dependencies {
+        // Java tests""", 1)
     build = build.replace('__MODUSTRO_RESOURCE_SOURCE_DIRS__', 'config.resourceDirs')
     # Custom artifact build scripts can declare Maven coordinates even when the
     # corresponding artifact is part of this native Gradle invocation. Resolve
@@ -517,7 +523,8 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
     }
 """
     substitution = substitution.replace('__BOOTSTRAP_VERSION__', json.dumps(version))
-    build = build.replace('    repositories {\n', substitution + '    repositories {\n', 1)
+    build = build.replace('    dependencies {\n        // Java tests',
+                          substitution + '    dependencies {\n        // Java tests', 1)
     build = build.replace('__MODUSTRO_REMOTE_GROUP_IDS__', json.dumps(remote_groups))
     # Only declared compiler/ABI snapshot specializations use the old seed
     # pass. Ordinary repositories use prerequisite JARs and artifact-local SDO
@@ -604,6 +611,9 @@ def stage_one_python(repository: Path, work: Path, record: dict, release: str) -
     license_file = repository / 'LICENSE'
     if license_file.is_file():
         shutil.copy2(license_file, package / 'LICENSE')
+    # Explicit package discovery does not discover standalone root modules.
+    root_modules = sorted(file.stem for file in source_target.glob('*.py')
+                          if file.is_file())
     toml = ('[build-system]\nrequires = ["setuptools>=69", "wheel"]\n'
             'build-backend = "setuptools.build_meta"\n\n'
             '[project]\nname = ' + json.dumps(record['pythonName']) + '\n'
@@ -611,7 +621,8 @@ def stage_one_python(repository: Path, work: Path, record: dict, release: str) -
             'description = ' + json.dumps(record['description']) + '\n'
             'requires-python = ' + json.dumps(record['pythonRequires']) + '\n'
             'dependencies = ' + json.dumps(record['pythonDependencies']) + '\n\n'
-            '[tool.setuptools]\ninclude-package-data = true\n\n'
+            '[tool.setuptools]\ninclude-package-data = true\n'
+            'py-modules = ' + json.dumps(root_modules) + '\n\n'
             '[tool.setuptools.packages.find]\nwhere = ["src"]\nnamespaces = true\n\n'
             '[tool.setuptools.package-data]\n"*" = ["*", "**/*"]\n')
     toml += '\n' + python_declared_entry_points(native_source)
@@ -812,27 +823,31 @@ def expected_java_resources(artifact_root: Path) -> dict[str, Path]:
 
 
 def verify_java_jar(jar: Path, artifact_root: Path) -> None:
-    """Require compiled Java classes when declared, and all product resources.
+    """Require compiled JVM classes for product sources and intact resources.
 
-    Resource-only artifacts (schemas, naming catalogs, settings) are valid.
-    A MANIFEST-only JAR or a JAR missing a declared source/resource is not.
+    Source-free dependency bundles may publish a manifest-only JAR.
     """
-    java_sources = [source for directory in ('java', 'java.gen')
-                    for source in (artifact_root / 'src' / 'product' / directory).rglob('*.java')
-                    if source.is_file()]
+    product = artifact_root / 'src' / 'product'
+    java_sources = any(source.is_file() and
+                       'eu/algites/tool/codegen/sdo/old/' not in source.relative_to(product / directory).as_posix()
+                       for directory in ('java', 'java.extgen', 'java.gen', 'java.gen.boot')
+                       for source in (product / directory).rglob('*.java'))
+    kotlin_sources = any(source.is_file()
+                         for directory in ('kotlin', 'kotlin.gen', 'kotlin.gen.boot')
+                         for source in (product / directory).rglob('*.kt'))
     resources = expected_java_resources(artifact_root)
     with zipfile.ZipFile(jar) as archive:
         names = set(archive.namelist())
         compiled = any(name.endswith('.class') for name in names)
         if java_sources and not compiled:
             raise ValueError(f'JAR is missing compiled Java classes for {artifact_root}: {jar}')
+        if kotlin_sources and not compiled:
+            raise ValueError(f'JAR is missing compiled Kotlin classes for {artifact_root}: {jar}')
         for entry, source in resources.items():
             if entry not in names:
                 raise ValueError(f'JAR is missing product resource {entry} from {source}: {jar}')
             if archive.read(entry) != source.read_bytes():
                 raise ValueError(f'JAR contains outdated or modified product resource {entry}: {jar}')
-        if not compiled and not resources:
-            raise ValueError(f'JAR has neither compiled classes nor product resources: {jar}')
 
 
 def verify_maven(repository: Path, work: Path, records: list[dict], release: str) -> None:

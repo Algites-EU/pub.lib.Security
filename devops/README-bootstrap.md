@@ -121,13 +121,9 @@ are discovered from the current 1.1 source/locally published dependencies;
 all credential-core YAML/JSON/XSD contract roots and their `.meta.yml` files
 are handled by the common generation pipeline. No code path uses `devops.old`.
 
-For a **fresh** migration of previously generated `*.gen` files, invoke
-`--cleanup-output-folder-before-generation=true` explicitly to avoid mixing
-obsolete 1.0 source files with newly generated 1.1 contracts. The normal
-non-cleaning default matches the general-purpose library bootstrap.
+Complete bootstrap regeneration automatically cleans all selected `*.gen` roots.
 
 ```bash
 MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE=source \
-    bash devops/bootstrap/bootstrap.sh --prepare-only \
-    --cleanup-output-folder-before-generation=true
+    bash devops/bootstrap/bootstrap.sh --prepare-only
 ```

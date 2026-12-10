@@ -147,6 +147,8 @@ def _applicable_artifacts(repository: Path, root: Path) -> dict[tuple[Path, str]
     """Discover generated target technologies together with source schema types."""
     outputs: dict[tuple[Path, str], set[str]] = {}
     for target in generated_directories(repository, root):
+        if target.name not in ('java.gen', 'python.gen'):
+            continue
         artifact = target.parent.parent.parent
         if not (artifact / 'modustro-artifact.yml').is_file():
             raise ValueError(f'Undeclared generated source root: {target}')
@@ -461,7 +463,7 @@ def generate_sdo_python(repository: Path, root: Path, output: Path) -> int:
             arguments = [
                 f'--repository-root={repository}',
                 '--codegen-validate-one-input-at-a-time-only=' + _validation_policy(),
-                '--cleanup-output-folder-before-generation=' + _cleanup_policy(),
+                '--cleanup-output-folder-before-generation=false',
                 f'--sdo-input-paths:python={staging}',
                 f'--technology-sdointf-output-dir:python={destination}',
                 f'--technology-sdoimpl-output-dir:python={destination}',
@@ -495,14 +497,6 @@ def _validation_policy() -> str:
     value = os.environ.get('MODUSTRO_CODEGEN_VALIDATE_ONE_INPUT_AT_A_TIME_ONLY', 'false')
     if value not in ('true', 'false'):
         raise ValueError('MODUSTRO_CODEGEN_VALIDATE_ONE_INPUT_AT_A_TIME_ONLY must be true or false')
-    return value
-
-
-def _cleanup_policy() -> str:
-    """Return the validated, default-disabled cleanup option for both CLIs."""
-    value = os.environ.get('MODUSTRO_CODEGEN_CLEANUP_OUTPUT_FOLDER_BEFORE_GENERATION', 'false')
-    if value not in {'true', 'false'}:
-        raise ValueError('MODUSTRO_CODEGEN_CLEANUP_OUTPUT_FOLDER_BEFORE_GENERATION must be true or false')
     return value
 
 
@@ -556,7 +550,7 @@ def _qualified_defs_arguments(repository: Path, artifact: Path, branch: str,
     source = artifact / 'src' / branch
     arguments = [f'--repository-root={repository}',
                  '--codegen-validate-one-input-at-a-time-only=' + _validation_policy(),
-                 '--cleanup-output-folder-before-generation=' + _cleanup_policy()]
+                 '--cleanup-output-folder-before-generation=false']
     mapped = os.environ.get('MODUSTRO_BOOTSTRAP_SCHEMA_LOCATIONS_PROPERTY_FILE')
     if mapped:
         location = Path(mapped).resolve(strict=True)
