@@ -9,10 +9,12 @@ output after the prescribed generation/build stages have completed.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
+import uuid
+import json
 import sys
 
 import yaml
@@ -28,94 +30,112 @@ def policies(repository: Path) -> dict:
     document = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
     if not isinstance(document, dict):
         raise ValueError(f'Bootstrap specializations must be a mapping: {path}')
-    for entry in document.get('Snapshots') or ():
-        if not isinstance(entry, dict) or 'ArtifactPath' not in entry or 'Program' not in entry:
-            raise ValueError(f'{path}: invalid snapshot specialization: {entry!r}')
-        artifact = Path(entry['ArtifactPath'])
-        if artifact.is_absolute() or '..' in artifact.parts:
-            raise ValueError(f'Unsafe specialized artifact path: {artifact}')
-        program = str(entry['Program'])
-        if Path(program).name != program or not program.endswith('.py'):
-            raise ValueError(f'Unsafe specialized bootstrap program: {program}')
-        if not (repository / artifact / 'modustro-artifact.yml').is_file():
-            raise ValueError(f'Specialization has no owning artifact: {artifact}')
     return document
 
 
-def source_policy(repository: Path, artifact_id: str) -> dict:
-    """Return generated-vs-seed source selection for one declared artifact."""
-    for item in policies(repository).get('GeneratedSourceSelection') or ():
-        if item.get('ArtifactId') == artifact_id:
-            return item
-    return {}
-
-
-def generated_ready(artifact: Path, language: str, rule: dict) -> bool:
-    """Both mutable interfaces and implementations must exist before seed switch."""
-    patterns = rule.get(language.capitalize() + 'CompletionPatterns') or ()
-    root = artifact / ('src/product/' + language + '.gen')
-    return bool(patterns) and root.is_dir() and all(any(root.glob(pattern)) for pattern in patterns)
+def tree_files(root: Path) -> dict[str, bytes]:
+    """Validate a complete regular-file tree without interpreting source names."""
+    if root.resolve() != root.absolute() or not root.is_dir():
+        raise ValueError(f'Missing or unsafe source root: {root}')
+    result = {}
+    for path in root.rglob('*'):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise ValueError(f'Unsafe source path: {path}')
+        if path.is_file():
+            result[path.relative_to(root).as_posix()] = path.read_bytes()
+    if not result:
+        raise ValueError(f'Empty source root: {root}')
+    return result
 
 
 def source_directories(artifact: Path, artifact_id: str, language: str, repository: Path) -> tuple[str, ...]:
-    """Return source roots, never including colliding seed and generated packages."""
-    base = ('src/product/' + language, 'src/product/' + language + '.extgen')
-    rule = source_policy(repository, artifact_id)
-    if not rule:
-        return base + ('src/product/' + language + '.gen',)
+    base = 'src/product/' + language
+    snapshot = artifact / (base + '.gen.boot')
     seed = (os.environ.get('MODUSTRO_BOOTSTRAP_SOURCE_PHASE') == 'seed'
             or os.environ.get('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') == '1')
-    chosen = 'gen.boot' if seed else 'gen'
-    selected = artifact / ('src/product/' + language + '.' + chosen)
-    if seed and (not selected.is_dir() or selected.is_symlink()):
-        raise ValueError(f'Missing or unsafe bootstrap source root: {selected}')
-    if not seed and not generated_ready(artifact, language, rule):
-        raise ValueError(f'Incomplete generated sources: {selected}')
-    return base + ('src/product/' + language + '.' + chosen,)
+    if seed and (snapshot.exists() or snapshot.is_symlink()):
+        tree_files(snapshot)
+        return base, base + '.extgen', base + '.gen.boot'
+    if snapshot.exists() or snapshot.is_symlink():
+        tree_files(artifact / (base + '.gen'))
+    return base, base + '.extgen', base + '.gen'
 
+
+def snapshots(repository: Path, root: Path):
+    raw = os.environ.get('MODUSTRO_BOOTSTRAP_SESSION_ARTIFACT_PATHS')
+    chosen = None
+    if raw is not None:
+        names = json.loads(raw)
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+            raise ValueError('Invalid session artifact selection')
+        chosen = set()
+        for name in names:
+            path = repository / name
+            if (Path(name).is_absolute() or '..' in Path(name).parts or path.resolve() != path
+                    or not path.is_relative_to(root) or not (path / 'modustro-artifact.yml').is_file()):
+                raise ValueError(f'Invalid session artifact path: {name}')
+            chosen.add(path)
+        if len(chosen) != len(names):
+            raise ValueError('Duplicate session artifact path')
+    ignored = {'.git', 'build', '.gradle', '.venv', 'node_modules', '__pycache__', '.pytest_cache'}
+    for current, dirs, files in os.walk(root, followlinks=False):
+        artifact = Path(current)
+        dirs[:] = [d for d in dirs if d not in ignored and d != 'src'
+                   and not (artifact / d).is_symlink()]
+        if 'modustro-artifact.yml' not in files or (chosen is not None and artifact not in chosen):
+            continue
+        product = artifact / 'src/product'
+        if not product.is_dir():
+            continue
+        for snapshot in sorted(product.glob('*.gen.boot')):
+            yield snapshot.with_name(snapshot.name[:-5]), snapshot
+
+
+def refresh(pairs):
+    """Stage all selected trees before replacing any; roll back on exceptions."""
+    token = uuid.uuid4().hex
+    staged, completed = [], []
+    success = False
+    try:
+        for source, target in pairs:
+            tree_files(target)
+            expected = tree_files(source)
+            stage = target.with_name(target.name + '.stage-' + token)
+            backup = target.with_name(target.name + '.backup-' + token)
+            staged.append((target, stage, backup))
+            shutil.copytree(source, stage)
+            if tree_files(stage) != expected or tree_files(source) != expected:
+                raise ValueError(f'Source changed during snapshot staging: {source}')
+        for target, stage, backup in staged:
+            os.replace(target, backup)
+            try:
+                os.replace(stage, target)
+            except BaseException:
+                os.replace(backup, target)
+                raise
+            completed.append((target, backup))
+        success = True
+    except BaseException:
+        for target, backup in reversed(completed):
+            shutil.rmtree(target)
+            os.replace(backup, target)
+        raise
+    finally:
+        for _, stage, backup in staged:
+            if stage.exists():
+                shutil.rmtree(stage)
+            if success and backup.exists():
+                shutil.rmtree(backup)
 
 
 def run_phase(repository: Path, root: Path, phase: str) -> None:
-    """Execute configured seed checks/promotions only for selected artifacts."""
     if not root.is_relative_to(repository):
         raise ValueError(f'Selected root is outside repository: {root}')
-    for entry in policies(repository).get('Snapshots') or ():
-        artifact = (repository / entry['ArtifactPath']).resolve(strict=True)
-        applies_to_selected = root == repository or artifact.is_relative_to(root)
-        explicit = os.environ.get('MODUSTRO_BOOTSTRAP_SESSION_ARTIFACT_PATHS')
-        if explicit is not None:
-            applies_to_selected = applies_to_selected and entry['ArtifactPath'] in json.loads(explicit)
-        if not applies_to_selected and not (phase == 'before-generation' and
-                                           entry.get('BeforeGenerationAnyRoot', False)):
-            continue
-        if (phase in ('after-build', 'after-bootstrap') and
-                entry.get('RequireWholeRepository', False) and (root != repository or explicit is not None)):
-            continue
-        if phase == 'after-session' and not entry.get('RequireWholeRepository', False):
-            continue
-        if phase == 'before-generation' and entry.get('BeforeGenerationSeedOnly', False):
-            if os.environ.get('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') != '1':
-                continue
-        if phase in ('after-sdo-java', 'after-build', 'after-bootstrap') and os.environ.get(
-                'MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') == '1':
-            continue
-        option = entry.get({
-            'check-seed': 'CheckSeed',
-            'before-generation': 'BeforeGeneration',
-            'after-sdo-java': 'AfterSdoJava',
-            'after-build': 'AfterBuild',
-            'after-bootstrap': 'AfterBootstrap',
-            'after-session': 'AfterBuild',
-        }[phase])
-        if not option:
-            continue
-        args = option if isinstance(option, list) else [option]
-        if not all(isinstance(part, str) and part.startswith('--') for part in args):
-            raise ValueError(f'Invalid phase arguments for {entry["Program"]}: {args!r}')
-        script = repository / 'devops/bootstrap' / entry['Program']
-        if not script.is_file() or script.is_symlink():
-            raise ValueError(f'Configured seed program is unavailable or unsafe: {script}')
-        subprocess.run([sys.executable, str(script), *args], cwd=repository, check=True)
+    if phase in ('check-seed', 'before-generation'):
+        for _, target in snapshots(repository, root):
+            tree_files(target)
+    elif phase == 'after-build' and os.environ.get('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') != '1':
+        refresh(list(snapshots(repository, root)))
 
 
 def main() -> None:

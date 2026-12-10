@@ -18,7 +18,7 @@ normal validation; no invalid input is silently accepted.
 
 Repository-specific generator bootstrap helpers may be added alongside the
 common files, but must not change the common algorithm. For example,
-`pub.tool.General` additionally provides `promote-canonical-gen-boot.py` and
+`pub.tool.General` additionally provides
 `generate-canonical-contracts.py`. The shared `generate.sh` checks for the
 optional provenance validator before running it.
 
@@ -173,52 +173,20 @@ The generator sees prerequisite classpath entries and source-owned resources,
 never the owning artifact's previously compiled product output. Final publication
 runs in a separate Gradle invocation after all SDO tasks have completed.
 
-The former initial all-JAR pass is restricted to selected artifacts covered by
-explicit compiler self-hosting declarations (`GeneratedSourceSelection`,
-`Snapshots`, `SourceCompilerBootstraps`) or a requested compiler ABI seed.
-No ordinary repository or artifact name selects that pass.
+The initial all-JAR pass is restricted to artifacts with a Java bootstrap
+snapshot, a declared compiler CLI, or an explicit compiler ABI seed.
 
-### Naming SDO bootstrap snapshot (temporary self-hosting)
+### Generated bootstrap snapshots
 
-Only `pub.lib.General/naming/convention/intf` owns this bootstrap workaround.
-`promote-naming-gen-boot.py --refresh` atomically copies the complete, already
-**generated** Java/Python Defs+SDO trees to the compiler `*.gen.boot` source
-snapshots, without writing any persistent manifest. `--check` validates both
-language trees directly (roles, required common names, and absence of
-obsolete technology-specific projections). It does not manufacture Java SDO sources and refuses missing
-interfaces or implementations. Never edit generated source trees by hand.
-
-The source-dependency first-stage naming ABI requires that complete seed;
-it cannot silently fall back to a broken Defs-only ABI. Bootstrap source
-selection treats the naming ABI seed and real Defs/SDO output as mutually
-exclusive roots in both languages. The first compiler
-pass (`MODUSTRO_BOOTSTRAP_SDO_ABI_SEED=1`) compiles/packages only `*.gen.boot`;
-a later pass with complete generated SDO sources uses only `*.gen`. When full
-SDO output is missing, the compiler seed remains available. Python wheel/sdist
-staging follows the same rule and never merges conflicting versions of a
-naming module from `python.gen.boot` and `python.gen`. The Java SDO phase takes
-**fresh read-only contracts from `src/product/java.gen` as source inputs** and
-compiles them in memory via the existing SDO CLI.
-The Gradle launcher passes only materialized classpath entries to Java SDO:
-its `-cp` and `--sdo-dependency-paths:java` lists are derived from the same
-existing files. A not-yet-created Gradle output directory (for example an
-optional `build/resources/main`) is not a compiler dependency. A missing JAR
-is an error rather than a silently skipped required artifact. The SDO CLI
-independently validates explicitly provided dependency paths once before
-processing input contracts and reports the missing path, not one repeated
-source-tree error for every DataObject.
- Although Gradle may still
-use `java.gen.boot` to compile temporary ABI dependencies at that point, the
-seed classes are only classpath dependencies, never independently scanned SDO
-inputs. The final Gradle publish recompiles the finished `java.gen` including
-SDO-generated mutable interfaces and concrete classes. Unrelated duplicate
-product resources are still rejected. Other modules keep their ordinary source
-roots. After a successful non-seed naming build the seed is refreshed.
-This is intentionally bootstrap-only, pending the general builder.
-
-**Initial creation of Java naming SDO sources still requires a compatible Java
-SDO CLI and its external libraries.** If the bootstrap is attempted before
-that initial snapshot has been produced, the `--check` stage fails clearly.
+An existing `src/product/<technology>.gen.boot` declares a persistent seed.
+The seed phase selects it exclusively; final compilation selects `.gen`.
+After successful generation, compilation, packaging and local publication
+verification, the bootstrap stages complete generated trees and replaces
+existing snapshots, rolling back on exceptions. Seed-only builds never
+promote. Root and session artifact selection restrict promotion. No snapshot
+is created implicitly, no generated names are interpreted, and no files are
+transferred between artifacts. Generator semantic regressions belong to
+artifact-local tests.
 
 ### Generator self-hosting and schema closure (shared engine)
 
@@ -235,18 +203,6 @@ During ABI seed preparation, the generated Gradle project derives its allowed
 seed IDs from the same validated compiler policies across source checkouts.
 The Java SDO task accepts exactly one declared seed artifact in source mode;
 no separate allowlist is maintained.
-
-`pub.tool.General` declares the complete Defs canonical-model seed at
-`generators/code/defscodegen/intf`, the artifact owning the source schemas.
-The configured `promote-canonical-gen-boot.py --prune-seed` validates the
-compiler ABI before generation. Defs and SDO generate all model contracts,
-enums, mutable contracts and implementations in that artifact's `*.gen` roots.
-The final compile and package steps use the fresh `*.gen` sources; only after
-artifact verification and local publication verification does `--refresh`
-atomically replace the two corresponding `*.gen.boot` trees byte for byte.
-The bootstrap never transfers generated files between artifacts or decides
-ownership from type names or naming conventions. Seed-mode and partial-root
-bootstrap do not promote the complete canonical seed.
 
 A bootstrap invocation pre-resolves schema identities from the selected
 `--root` artifacts and their transitive Modustro product and schema-only

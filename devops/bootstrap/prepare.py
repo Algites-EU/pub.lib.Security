@@ -336,8 +336,7 @@ def module_records(repository: Path, release: str, py_release: str) -> list[dict
             'pythonName': python_name(identifier, prefix),
             'pythonOwnerPrefix': owner_python_prefix,
             'pythonRequires': str(python_requires),
-            'javaGeneratedCompletionPatterns': list(_selfhost.source_policy(
-                repository, identifier).get('JavaCompletionPatterns') or ()),
+            'javaBootstrapSnapshot': (path.parent / 'src/product/java.gen.boot').is_dir(),
         })
     if not records:
         raise ValueError('No native Java or Python products declared in modustro-artifact.yml')
@@ -439,7 +438,7 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
                 'resourceDirs': r['resourceDirs'],
                 'kotlinCompilation': r.get('kotlinCompilation', False),
                 'developResourceDirs': r['developResourceDirs'],
-                'javaGeneratedCompletionPatterns': r['javaGeneratedCompletionPatterns'],
+                'javaBootstrapSnapshot': r['javaBootstrapSnapshot'],
                 'dependencies': [{'kind': d['kind'], 'configuration': d['configuration'],
                                   'target': ids[d['artifactId']] if d['kind'] == 'project' else d['coordinate']}
                                  for d in r['dependencies']]}
@@ -460,16 +459,10 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
     build = '''import groovy.json.JsonSlurper\n\ndef manifest = new JsonSlurper().parse(new File(rootProject.projectDir, 'modules.json'))\ndef configByProject = manifest.collectEntries { [(it.project): it] }\nrootProject.ext.bootstrapRemoteModustroGroups = __MODUSTRO_REMOTE_GROUP_IDS__\ndef outputRoot = new File(System.getenv('MODUSTRO_BOOTSTRAP_NATIVE_OUTPUT') ?: rootProject.projectDir)\nlayout.buildDirectory.set(new File(outputRoot, 'gradle-build/root'))\nsubprojects { project ->\n    def config = configByProject[project.name]\n    if (config == null) throw new GradleException("Missing bootstrap configuration: ${project.name}")\n    project.layout.buildDirectory.set(new File(outputRoot, 'gradle-build/modules/' + project.name))\n    apply plugin: 'java-library'\n    apply plugin: 'maven-publish'\n    group = config.groupId\n    version = System.getenv('MODUSTRO_BOOTSTRAP_NATIVE_VERSION') ?: 'unspecified'\n    repositories {\n        def bootstrapMode = System.getenv('MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE') ?: 'remote'\n        def sourceRepository = System.getenv('MODUSTRO_LOCAL_MAVEN_REPOSITORY') ?: new File(System.getenv('MODUSTRO_HOME') ?: new File(System.getProperty('user.home'), '.modustro').path, 'artifact-repos/java/maven')\n        if (bootstrapMode == 'source' && !rootProject.ext.bootstrapRemoteModustroGroups.isEmpty()) {\n            // Never resolve Modustro sources from Maven Central or stale remote snapshots.\n            exclusiveContent {\n                forRepository { maven { name = 'modustro-sources-only'; url = uri(sourceRepository) } }\n                filter { rootProject.ext.bootstrapRemoteModustroGroups.each { includeGroup(it) } }\n            }\n        } else if (bootstrapMode != 'remote') maven { name = 'modustro-local'; url = uri(sourceRepository) }\n        if (bootstrapMode == 'remote') maven {\n            name = 'modustro-remote'\n            url = uri(System.getenv('MODUSTRO_BOOTSTRAP_REMOTE_MAVEN_URL'))\n            // Do not filter this repository by direct dependency groups: published\n            // Modustro POMs can bring transitive dependencies from other groups.\n            // Maven Central below remains a fallback for unrelated libraries.\n        }\n        mavenCentral()\n    }\n    tasks.withType(JavaCompile).configureEach { options.release = Integer.parseInt(System.getenv('MODUSTRO_BOOTSTRAP_JAVA_RELEASE')) }\n    sourceSets {\n        main {\n            // A repository's explicit specialization may require exclusive
             // compilation from either the seed tree OR completed generated
             // output. Never compile duplicate FQCNs from both roots.
-            def completionPatterns = config.javaGeneratedCompletionPatterns ?: []
-            def generated = new File(project.projectDir, 'src/product/java.gen')
             def seed = new File(project.projectDir, 'src/product/java.gen.boot')
-            if (!completionPatterns.isEmpty()) {
-                def prepared = generated.isDirectory() && completionPatterns.every { pattern ->
-                    !fileTree(generated).matching { include pattern }.isEmpty()
-                }
+            if (config.javaBootstrapSnapshot) {
                 def useSeed = System.getenv('MODUSTRO_BOOTSTRAP_SOURCE_PHASE') == 'seed' || System.getenv('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') == '1'
                 if (useSeed && !seed.isDirectory()) throw new GradleException('Missing bootstrap sources: ' + seed)
-                if (!useSeed && !prepared) throw new GradleException('Incomplete generated sources: ' + generated)
                 java.srcDirs = ['src/product/java', 'src/product/java.extgen', useSeed ? 'src/product/java.gen.boot' : 'src/product/java.gen']
                 logger.lifecycle('Compiler seed selection for ' + config.artifactId + ': ' +
                         (useSeed ? 'gen.boot' : 'gen'))
@@ -533,10 +526,7 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
     selected_ids = {record['artifactId'] for record in java_modules}
     selected_paths = {record['path'] for record in java_modules}
     legacy_sdo = (os.environ.get('MODUSTRO_BOOTSTRAP_SDO_ABI_SEED') == '1'
-                  or any(rule.get('ArtifactId') in selected_ids
-                         for rule in policy.get('GeneratedSourceSelection') or ())
-                  or any(rule.get('ArtifactPath') in selected_paths
-                         for rule in policy.get('Snapshots') or ())
+                  or any(record['javaBootstrapSnapshot'] for record in java_modules)
                   or any(rule.get('CliArtifactId') in selected_ids
                          for rule in policy.get('SourceCompilerBootstraps') or ()))
     build += '\nrootProject.ext.bootstrapSdoLegacy = ' + str(legacy_sdo).lower() + '\n'
