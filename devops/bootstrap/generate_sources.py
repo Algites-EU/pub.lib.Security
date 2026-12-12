@@ -25,7 +25,7 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
-from clean_generated import generated_directories, session_paths
+from clean_generated import IGNORED, generated_directories, session_paths
 from codegen_settings import defs_settings, setting, filename_composition
 
 SOURCE_KINDS = ('jsondefs', 'yamldefs', 'xmldefs')
@@ -143,10 +143,34 @@ def _schema_files(directory: Path, kind: str) -> bool:
                for file in directory.rglob('*'))
 
 
+def _defs_generation_roots(repository: Path, root: Path) -> list[Path]:
+    """Find existing outputs and versioned seeds without modifying either tree."""
+    targets = set(generated_directories(repository, root))
+    chosen = session_paths(repository, root)
+    for current, directories, _ in os.walk(root, followlinks=False):
+        directory = Path(current)
+        if directory.name == 'src' and (chosen is None or directory.parent in chosen):
+            for branch in ('product', 'develop'):
+                source = directory / branch
+                if not source.is_dir() or source.is_symlink():
+                    continue
+                for language in ('java', 'python'):
+                    seed = source / (language + '.gen.boot')
+                    if seed.is_symlink():
+                        raise ValueError(f'Refusing symlinked bootstrap seed: {seed}')
+                    if seed.is_dir():
+                        targets.add(source / (language + '.gen'))
+        directories[:] = [name for name in directories
+                          if name not in IGNORED
+                          and not name.endswith(('.gen', '.gen.boot', '.extgen'))
+                          and not (directory / name).is_symlink()]
+    return sorted(targets)
+
+
 def _applicable_artifacts(repository: Path, root: Path) -> dict[tuple[Path, str], tuple[list[str], list[str]]]:
     """Discover generated target technologies together with source schema types."""
     outputs: dict[tuple[Path, str], set[str]] = {}
-    for target in generated_directories(repository, root):
+    for target in _defs_generation_roots(repository, root):
         if target.name not in ('java.gen', 'python.gen'):
             continue
         artifact = target.parent.parent.parent
@@ -165,7 +189,7 @@ def _applicable_artifacts(repository: Path, root: Path) -> dict[tuple[Path, str]
             if directory.is_dir() and _schema_files(directory, kind):
                 kinds.append(kind)
         if kinds:
-            # Existing generation roots opt the branch into Defs generation.
+            # Existing generation roots or versioned seeds opt into Defs generation.
             # A second declared native technology must not be silently omitted
             # merely because its output directory has not yet been created.
             descriptor = yaml.safe_load((artifact / 'modustro-artifact.yml').read_text(encoding='utf-8')) or {}
@@ -178,6 +202,11 @@ def _applicable_artifacts(repository: Path, root: Path) -> dict[tuple[Path, str]
                         raise ValueError(f'Refusing symlinked generated root: {destination}')
                     destination.mkdir(exist_ok=True)
                     languages.add(language)
+            for language in languages:
+                destination = source / (language + '.gen')
+                if destination.is_symlink():
+                    raise ValueError(f'Refusing symlinked generated root: {destination}')
+                destination.mkdir(exist_ok=True)
             result[(artifact, branch)] = sorted(languages), kinds
     return result
 
@@ -572,6 +601,7 @@ def _qualified_defs_arguments(repository: Path, artifact: Path, branch: str,
                          + (source / (language + '.gen')).relative_to(repository).as_posix())
         for key, value in settings.items():
             if key.startswith(('dointf-naming-convention:',
+                               'nongenerated-business-parent-intf-naming-convention:',
                                'output-enum-technology-naming-convention:',
                                'common-codegen-naming-convention:',
                                'defs-codegen-naming-convention:')):
@@ -610,7 +640,11 @@ def generate(repository: Path, root: Path, output: Path) -> int:
             raise RuntimeError(f'Native Defs CLI failed for {artifact}: {outcome}')
         for language in languages:
             generated = artifact / 'src' / branch / (language + '.gen')
-            produced += sum(1 for _ in generated.rglob('*.java' if language == 'java' else '*.py'))
+            count = sum(1 for _ in generated.rglob('*.java' if language == 'java' else '*.py'))
+            seed = generated.with_name(generated.name + '.boot')
+            if not count and seed.is_dir() and any(seed.rglob('*.java' if language == 'java' else '*.py')):
+                raise RuntimeError(f'Native Defs CLI emitted no contracts for seeded output: {generated}')
+            produced += count
     if not produced:
         raise RuntimeError('Native Defs CLI returned success without emitting contracts')
     print(f'Regenerated {produced} Defs source files through standard CLI for '
