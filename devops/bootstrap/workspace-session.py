@@ -200,7 +200,7 @@ def clean_environment():
                 'MODUSTRO_BOOTSTRAP_SCHEMA_LOCATIONS_PROPERTY_FILE', 'MODUSTRO_BOOTSTRAP_SOURCE_PHASE',
                 'MODUSTRO_BOOTSTRAP_SDO_ABI_SEED', 'MODUSTRO_BOOTSTRAP_OUTPUT_DIR',
                 'MODUSTRO_BOOTSTRAP_SESSION_ARTIFACT_PATHS', 'MODUSTRO_BOOTSTRAP_PREPARE_ONLY',
-                'MODUSTRO_BOOTSTRAP_PREPARED_ARTIFACTS',
+                'MODUSTRO_BOOTSTRAP_PREPARED_ARTIFACTS', 'MODUSTRO_CODEGEN_CLEANUP_OUTPUT_FOLDER_BEFORE_GENERATION',
                 'MODUSTRO_BOOTSTRAP_VERSION', 'MODUSTRO_BOOTSTRAP_PYTHON_VERSION',
                 'MODUSTRO_BOOTSTRAP_SESSION_FINALIZE_SEED'):
         env.pop(key, None)
@@ -222,6 +222,8 @@ def execute(batches, available, repositories, work, upload, governance=None):
     for program in graph.compiler_bootstraps(available):
         env['MODUSTRO_BOOTSTRAP_SDO_TOOL_VERSION'] = program.cli.version
     final_manifests = []
+    candidates = []
+    selfhosting = load_module(HERE / 'selfhosting.py', 'modustro_session_selfhosting')
     seed_ids = {i for batch in batches if batch.seed for i in batch.artifacts}
     for number, batch in enumerate(batches, 1):
         output = work / f'{number:03d}-{batch.repository.name}'
@@ -242,14 +244,14 @@ def execute(batches, available, repositories, work, upload, governance=None):
         run(['bash', bootstrap / 'bootstrap.sh', '--prepare-only'], env=args, cwd=batch.repository)
         if not batch.seed:
             final_manifests.append((batch, output))
+            # Capture only successful final builds, never ABI seed batches.
+            for identifier in batch.artifacts:
+                artifact = available[identifier]
+                for source, target in selfhosting.snapshots(batch.repository,
+                        batch.repository / artifact.relative, selection=[artifact.relative.as_posix()]):
+                    candidates.append((source, target, selfhosting.tree_digest(source)))
     verification = load_module(HERE / 'workspace-verification.py', 'modustro_session_verification')
     verification.verify(final_manifests, available, work, env)
-    # Full-repository snapshots run only after all final batches and tests.
-    for repo in repositories:
-        prepared = {i for batch, _ in final_manifests if batch.repository == repo for i in batch.artifacts}
-        if prepared == {i for i, a in available.items() if a.repository == repo}:
-            run([sys.executable, repo / 'devops/bootstrap/selfhosting.py', 'phase', '--repository', repo,
-                 '--root', repo, '--phase', 'after-session'], env=env, cwd=repo)
     # Preserve governance's existing standalone plugin bootstrap as an
     # explicitly selected independent compatibility stage, not a new adapter.
     if governance is not None:
@@ -270,6 +272,9 @@ def execute(batches, available, repositories, work, upload, governance=None):
                  output / 'packages.tsv',
                  env.get('MODUSTRO_BOOTSTRAP_PYTHON_CLOUDSMITH_REPO', settings['Publication.Python']),
                  output / 'python-packages.tsv'], env=env, cwd=repo)
+
+    # Commit once, after all verification and other fallible session stages.
+    selfhosting.promote_verified(candidates)
 
 
 @contextmanager

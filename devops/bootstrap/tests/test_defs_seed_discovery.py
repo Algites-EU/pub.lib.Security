@@ -53,3 +53,17 @@ def test_missing_seeded_output_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(module, '_qualified_defs_arguments', lambda *args: [])
     with pytest.raises(RuntimeError, match='seeded output'):
         generate(tmp_path, tmp_path, tmp_path / 'output')
+
+
+def test_sdo_discovery_after_clean_generation(tmp_path, monkeypatch):
+    from generate_sources import _sdo_python_artifacts
+    monkeypatch.delenv('MODUSTRO_BOOTSTRAP_SESSION_ARTIFACT_PATHS', raising=False)
+    locArtifact = _artifact(tmp_path, 'model')
+    locGenerated = locArtifact / 'src/product/python.gen'
+    locGenerated.mkdir()
+    assert not _sdo_python_artifacts(tmp_path, tmp_path)
+    (locGenerated / 'contract.py').write_text('@AIcdDataObject()\nclass Contract(AIiDataObject): pass\n')
+    assert _sdo_python_artifacts(tmp_path, tmp_path)
+    (locGenerated / 'contract.py').unlink()
+    (locGenerated / 'mutable.py').write_text('"""Generated mutable contract for Contract"""\n@AIcdDataObject()\nclass Mutable(Contract): pass\n')
+    assert not _sdo_python_artifacts(tmp_path, tmp_path)

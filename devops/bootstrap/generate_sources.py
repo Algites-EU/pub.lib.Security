@@ -407,12 +407,12 @@ def _python_contract_source(path: Path) -> bool:
                  if isinstance(base, ast.Attribute) else '' for base in item.bases)
         if any(name.endswith('SmartDataObject') for name in bases):
             continue
-        if any(isinstance(node, (ast.Assign, ast.AnnAssign)) and (
-                any(isinstance(target, ast.Name) and target.id == '__data_object__'
-                    for target in node.targets) if isinstance(node, ast.Assign)
-                else isinstance(node.target, ast.Name) and node.target.id == '__data_object__')
-                for node in item.body):
-            return True
+        for locDecorator in item.decorator_list:
+            locTarget = locDecorator.func if isinstance(locDecorator, ast.Call) else locDecorator
+            locName = (locTarget.id if isinstance(locTarget, ast.Name) else
+                       locTarget.attr if isinstance(locTarget, ast.Attribute) else '')
+            if locName == 'AIcdDataObject':
+                return True
     return False
 
 

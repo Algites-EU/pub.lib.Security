@@ -317,6 +317,7 @@ def verify(final_manifests, available, work, env):
         (stage / 'build.gradle').write_text(GRADLE)
         (stage / 'verification.json').write_text(json.dumps(configs, indent=2))
         shutil.copy2(Path(__file__), stage / 'workspace-verification.py')
+        shutil.copy2(Path(__file__).with_name('version_bounds.py'), stage / 'version_bounds.py')
         gradle = [env['MODUSTRO_GRADLE_EXECUTABLE']] if env.get('MODUSTRO_GRADLE_EXECUTABLE') else [
             'bash', str(repo / 'gradlew')]
         print(f'=== Verify {repo.name}: {sum(c["java"] for c in configs)} TestNG and '

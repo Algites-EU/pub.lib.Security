@@ -201,11 +201,7 @@ else
 fi
 # Publish verified Python distributions to the shared Modustro local Simple index.
 "${ALGITES_PYTHON_EXECUTABLE:-python3}" "$locRepo/devops/bootstrap/modustro-local-python-repo.py" publish --manifest "$locBuildRoot/python-packages.tsv"
-# Refresh configured compiler ABI snapshots only after the source artifact's
-# Gradle/Python generation and verification have completed successfully.
-"$locPython" "$locBootstrap/selfhosting.py" phase \
-    --repository "$locRepo" --root "${MODUSTRO_BOOTSTRAP_ROOT:-$locRepo}" \
-    --phase after-build
+# Persistent compiler seeds are promoted only by the verified workspace session.
 
 locCloudsmithManifest="$locBuildRoot/local-packages.tsv"
 
