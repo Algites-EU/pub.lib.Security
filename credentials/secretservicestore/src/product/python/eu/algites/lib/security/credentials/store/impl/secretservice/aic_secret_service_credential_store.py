@@ -18,11 +18,11 @@ class AIcSecretServiceCredentialStore(AIiCredentialStore):
     COLLECTION_LABEL = 'Algites Credentials'
 
     @property
-    def id(self):
+    def id(self) -> str:
         return 'freedesktop-secret-service'
 
     @property
-    def priority(self):
+    def priority(self) -> int:
         return 100
 
     @staticmethod
@@ -30,7 +30,7 @@ class AIcSecretServiceCredentialStore(AIiCredentialStore):
         # Foreign-platform imports and discovery do not load a Linux D-Bus client.
         return importlib.import_module('secretstorage')
 
-    def availability(self):
+    def availability(self) -> AIcCredentialStoreAvailability:
         if sys.platform != 'linux':
             return AIcCredentialStoreAvailability(
                 AInCredentialStoreAvailabilityStatus.UNSUPPORTED_PLATFORM,
@@ -79,14 +79,14 @@ class AIcSecretServiceCredentialStore(AIiCredentialStore):
             raise AIxCredentialException('Cannot access the Algites Secret Service collection.') from locException
 
     @staticmethod
-    def _attributes(aStorageKey):
-        return {'application': 'Algites', 'storage-key': aStorageKey}
+    def _attributes(storage_key):
+        return {'application': 'Algites', 'storage-key': storage_key}
 
-    def read(self, aStorageKey: str) -> bytes | None:
+    def read(self, storage_key: str) -> bytes | None:
         with self._collection() as locCollection:
             if locCollection is None:
                 return None
-            locItem = next(iter(locCollection.search_items(self._attributes(aStorageKey))), None)
+            locItem = next(iter(locCollection.search_items(self._attributes(storage_key))), None)
             if locItem is None:
                 return None
             if locItem.is_locked():
@@ -96,13 +96,13 @@ class AIcSecretServiceCredentialStore(AIiCredentialStore):
             except (ValueError, binascii.Error) as locException:
                 raise AIxCredentialException('Stored Algites Secret Service value is not valid Base64 data.') from locException
 
-    def write(self, aStorageKey: str, aValue: bytes) -> None:
+    def write(self, storage_key: str, value: bytes) -> None:
         with self._collection(aCreate=True) as locCollection:
-            locCollection.create_item('Algites credential ' + aStorageKey, self._attributes(aStorageKey),
-                                   base64.b64encode(aValue), replace=True, content_type='text/plain')
+            locCollection.create_item('Algites credential ' + storage_key, self._attributes(storage_key),
+                                   base64.b64encode(value), replace=True, content_type='text/plain')
 
-    def delete(self, aStorageKey: str) -> None:
+    def delete(self, storage_key: str) -> None:
         with self._collection() as locCollection:
             if locCollection is not None:
-                for locItem in locCollection.search_items(self._attributes(aStorageKey)):
+                for locItem in locCollection.search_items(self._attributes(storage_key)):
                     locItem.delete()

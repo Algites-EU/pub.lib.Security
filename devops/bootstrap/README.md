@@ -259,3 +259,31 @@ schema files or subdirectories for a repository-relative artifact source branch
 and start with a schema technology directory. Absent a mapping, all applicable
 schema roots are selected. Validation-only compatibility schemas can remain in
 the published resources and reference catalog without generating obsolete APIs.
+
+## Java SDO runtime isolation
+
+The Java generator runtime is resolved independently from the product's
+compiled dependencies. Only the latter are passed as `--sdo-dependency-paths:java`.
+Source contracts are explicit inputs, never runtime classpath entries. Naming
+profiles and default settings are supplied by the resolved generator artifacts;
+source-mode bootstrap must prepare compatible tool publications or ABI seeds.
+The selected generated roots are cleaned once before generation.
+
+## Python code generation dependency scope
+
+Source-mode generator imports are selected from the product dependency closure
+of the CLI and the two explicit bootstrap naming profiles. Compiler artifacts
+prefer their persistent generated bootstrap sources. SDO contract dependencies
+are selected from the target artifact's product dependency closure, excluding
+artifacts already supplied by the compiler. This deliberately shares the
+compiler ABI rather than supporting two versions of a Python package. Concrete
+modules with differing contents in the selected roots are rejected.
+
+Each invocation runs in a fresh isolated-mode Python process. The worker sets
+`ALGITES_CODEGEN_PROVIDER_PATHS` to its startup runtime roots; CPDiscovery's
+entry-point registration and distribution defaults use only these roots.
+Explicit provider registration is unchanged. This is not a security sandbox:
+host system site-packages remain available and product imports execute code.
+The source dependency resolver requires the corresponding source checkouts;
+standalone published-only product dependency resolution is not covered by this
+source-mode change.

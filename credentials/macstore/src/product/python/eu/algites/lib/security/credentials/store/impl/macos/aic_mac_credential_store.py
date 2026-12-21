@@ -46,14 +46,14 @@ class AIcMacCredentialStore(AIiCredentialStore):
         self._api = None
 
     @property
-    def id(self):
+    def id(self) -> str:
         return 'macos-keychain'
 
     @property
-    def priority(self):
+    def priority(self) -> int:
         return 100
 
-    def availability(self):
+    def availability(self) -> AIcCredentialStoreAvailability:
         if sys.platform != 'darwin':
             return AIcCredentialStoreAvailability(
                 AInCredentialStoreAvailabilityStatus.UNSUPPORTED_PLATFORM,
@@ -82,15 +82,15 @@ class AIcMacCredentialStore(AIiCredentialStore):
         if aStatus != 0:
             raise AIxCredentialException(f'{aOperation} failed with OSStatus {aStatus}.')
 
-    def _find(self, aApi, aStorageKey, aLength=None, aData=None, aItem=None):
-        locAccount = aStorageKey.encode('utf-8')
+    def _find(self, aApi, storage_key, aLength=None, aData=None, aItem=None):
+        locAccount = storage_key.encode('utf-8')
         return aApi.find(None, len(self.SERVICE), self.SERVICE, len(locAccount), locAccount,
                         aLength, aData, aItem)
 
-    def read(self, aStorageKey: str) -> bytes | None:
+    def read(self, storage_key: str) -> bytes | None:
         locApi = self._require_api()
         locLength, locData = ctypes.c_uint32(), ctypes.c_void_p()
-        locStatus = self._find(locApi, aStorageKey, ctypes.byref(locLength), ctypes.byref(locData))
+        locStatus = self._find(locApi, storage_key, ctypes.byref(locLength), ctypes.byref(locData))
         if locStatus == -25300:
             return None
         self._success('SecKeychainFindGenericPassword', locStatus)
@@ -99,31 +99,31 @@ class AIcMacCredentialStore(AIiCredentialStore):
         finally:
             locApi.free(None, locData)
 
-    def write(self, aStorageKey: str, aValue: bytes) -> None:
+    def write(self, storage_key: str, value: bytes) -> None:
         locApi = self._require_api()
         locItem = ctypes.c_void_p()
-        locStatus = self._find(locApi, aStorageKey, aItem=ctypes.byref(locItem))
+        locStatus = self._find(locApi, storage_key, aItem=ctypes.byref(locItem))
         if locStatus not in (0, -25300):
             self._success('SecKeychainFindGenericPassword', locStatus)
-        locBuffer = ctypes.create_string_buffer(aValue, max(1, len(aValue)))
+        locBuffer = ctypes.create_string_buffer(value, max(1, len(value)))
         try:
             if locStatus == 0:
                 self._success('SecKeychainItemModifyAttributesAndData',
-                              locApi.modify(locItem, None, len(aValue), locBuffer))
+                              locApi.modify(locItem, None, len(value), locBuffer))
             else:
-                locAccount = aStorageKey.encode('utf-8')
+                locAccount = storage_key.encode('utf-8')
                 self._success('SecKeychainAddGenericPassword', locApi.add(
                     None, len(self.SERVICE), self.SERVICE, len(locAccount), locAccount,
-                    len(aValue), locBuffer, None))
+                    len(value), locBuffer, None))
         finally:
             ctypes.memset(locBuffer, 0, ctypes.sizeof(locBuffer))
             if locItem.value is not None:
                 locApi.release(locItem)
 
-    def delete(self, aStorageKey: str) -> None:
+    def delete(self, storage_key: str) -> None:
         locApi = self._require_api()
         locItem = ctypes.c_void_p()
-        locStatus = self._find(locApi, aStorageKey, aItem=ctypes.byref(locItem))
+        locStatus = self._find(locApi, storage_key, aItem=ctypes.byref(locItem))
         if locStatus == -25300:
             return
         self._success('SecKeychainFindGenericPassword', locStatus)

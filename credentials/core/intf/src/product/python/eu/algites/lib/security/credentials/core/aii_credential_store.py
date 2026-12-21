@@ -1,9 +1,10 @@
+from eu.algites.lib.common.techbase.aic_abstract_interface_meta import AIcAbstractInterfaceMeta
 from abc import ABC, abstractmethod
 
 from eu.algites.lib.security.credentials.core.aic_credential_store_availability import AIcCredentialStoreAvailability
 
 
-class AIiCredentialStore(ABC):
+class AIiCredentialStore(ABC, metaclass=AIcAbstractInterfaceMeta, abstract=True):
     """Persistent secure-store service provider interface."""
 
     @property

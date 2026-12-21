@@ -10,24 +10,24 @@ class _MemoryStore(AIiCredentialStore):
         self.values = {}
 
     @property
-    def id(self):
+    def id(self) -> str:
         return self._id
 
     @property
-    def priority(self):
+    def priority(self) -> int:
         return self._priority
 
-    def availability(self):
+    def availability(self) -> AIcCredentialStoreAvailability:
         return AIcCredentialStoreAvailability.available("available")
 
-    def read(self, storage_key):
+    def read(self, storage_key: str) -> bytes | None:
         value = self.values.get(storage_key)
         return None if value is None else bytes(value)
 
-    def write(self, storage_key, value):
+    def write(self, storage_key: str, value: bytes) -> None:
         self.values[storage_key] = bytes(value)
 
-    def delete(self, storage_key):
+    def delete(self, storage_key: str) -> None:
         self.values.pop(storage_key, None)
 
 

@@ -143,7 +143,18 @@ def plan(repositories: list[Path], available: dict) -> list[Batch]:
                         break
                     group -= blocked
                 if group:
-                    candidates.append((len(group), str(repo), tuple(sorted(group)), False))
+                    # Preserve dependency order inside the batch. Independent
+                    # artifacts retain catalog order, not set iteration order.
+                    ordered = []
+                    pending_group = set(group)
+                    while pending_group:
+                        eligible = [i for i in available if i in pending_group and all(
+                            dep not in pending_group for dep, _, _ in available[i].dependencies)]
+                        if not eligible:
+                            raise ValueError(f'Cycle inside bootstrap batch: {pending_group}')
+                        ordered.extend(eligible)
+                        pending_group.difference_update(eligible)
+                    candidates.append((len(group), str(repo), tuple(ordered), False))
             for i in remaining & set(seed_ids):
                 if all(dep in ready for dep, _, _ in available[i].dependencies):
                     candidates.append((1, str(available[i].repository), (i,), True))

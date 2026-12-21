@@ -144,6 +144,7 @@ def run_python(config):
     env['MODUSTRO_ARTIFACT_DIRECTORY'] = config['directory']
     env['MODUSTRO_PYTHON_TEST_EXECUTABLE'] = str(python)
     env['MODUSTRO_PYTHON_TEST_ENVIRONMENT'] = config['environment']
+    env['MYPYPATH'] = os.pathsep.join(config['pythonRoots'])
     if config['pythonResources']:
         env['PYTHONPATH'] = os.pathsep.join(config['pythonResources'])
     subprocess.run([str(python), '-m', 'pytest', '-p', 'no:cacheprovider',

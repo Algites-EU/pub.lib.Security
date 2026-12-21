@@ -1,0 +1,16 @@
+ext.resolveSdoClasspaths = { toolClasspath, binaryClasspath ->
+    def existingPaths = { collection, String role ->
+        def missing = collection.files.findAll { !it.exists() &&
+                (it.name.endsWith('.jar') || it.name.endsWith('.zip')) }
+        if (!missing.isEmpty())
+            throw new GradleException('Missing Java SDO ' + role + ': ' + missing)
+        def existing = collection.files.findAll { it.exists() }
+        existing.each { dependency ->
+            if (dependency.isDirectory() && dependency.canonicalFile.path.replace(File.separatorChar, '/' as char).matches('.*[/]src[/](product|develop)[/].*'))
+                throw new GradleException('Source directory in Java SDO ' + role + ': ' + dependency)
+        }
+        return existing
+    }
+    [generator: existingPaths(toolClasspath, 'generator runtime'),
+     contracts: existingPaths(binaryClasspath, 'contract dependencies')]
+}

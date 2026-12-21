@@ -55,14 +55,14 @@ class AIcWindowsCredentialStore(AIiCredentialStore):
         self._api = None
 
     @property
-    def id(self):
+    def id(self) -> str:
         return 'windows-credential-manager'
 
     @property
-    def priority(self):
+    def priority(self) -> int:
         return 100
 
-    def availability(self):
+    def availability(self) -> AIcCredentialStoreAvailability:
         if sys.platform != 'win32':
             return AIcCredentialStoreAvailability(
                 AInCredentialStoreAvailabilityStatus.UNSUPPORTED_PLATFORM,
@@ -87,15 +87,15 @@ class AIcWindowsCredentialStore(AIiCredentialStore):
         return self._get_api()
 
     @staticmethod
-    def _target(aStorageKey):
-        if '\0' in aStorageKey:
+    def _target(storage_key):
+        if '\0' in storage_key:
             raise AIxCredentialException('Credential storage key must not contain a NUL character.')
-        return 'Algites/credential/' + aStorageKey
+        return 'Algites/credential/' + storage_key
 
-    def read(self, aStorageKey: str) -> bytes | None:
+    def read(self, storage_key: str) -> bytes | None:
         locApi = self._require_api()
         locCredential = ctypes.POINTER(_Credential)()
-        if not locApi.read(self._target(aStorageKey), 1, 0, ctypes.byref(locCredential)):
+        if not locApi.read(self._target(storage_key), 1, 0, ctypes.byref(locCredential)):
             locError = locApi.last_error()
             if locError == 1168:
                 return None
@@ -106,26 +106,26 @@ class AIcWindowsCredentialStore(AIiCredentialStore):
         finally:
             locApi.free(locCredential)
 
-    def write(self, aStorageKey: str, aValue: bytes) -> None:
+    def write(self, storage_key: str, value: bytes) -> None:
         locApi = self._require_api()
-        locBuffer = ctypes.create_string_buffer(aValue, max(1, len(aValue)))
+        locBuffer = ctypes.create_string_buffer(value, max(1, len(value)))
         try:
             locCredential = _Credential()
             locCredential.Type = 1
-            locCredential.TargetName = self._target(aStorageKey)
+            locCredential.TargetName = self._target(storage_key)
             locCredential.Comment = 'Algites credential profile'
-            locCredential.CredentialBlobSize = len(aValue)
+            locCredential.CredentialBlobSize = len(value)
             locCredential.CredentialBlob = ctypes.cast(locBuffer, ctypes.POINTER(ctypes.c_ubyte))
             locCredential.Persist = 2
-            locCredential.UserName = aStorageKey
+            locCredential.UserName = storage_key
             if not locApi.write(ctypes.byref(locCredential), 0):
                 raise AIxCredentialException(f'Windows CredWrite failed with error {locApi.last_error()}.')
         finally:
             ctypes.memset(locBuffer, 0, ctypes.sizeof(locBuffer))
 
-    def delete(self, aStorageKey: str) -> None:
+    def delete(self, storage_key: str) -> None:
         locApi = self._require_api()
-        if not locApi.delete(self._target(aStorageKey), 1, 0):
+        if not locApi.delete(self._target(storage_key), 1, 0):
             locError = locApi.last_error()
             if locError != 1168:
                 raise AIxCredentialException(f'Windows CredDelete failed with error {locError}.')

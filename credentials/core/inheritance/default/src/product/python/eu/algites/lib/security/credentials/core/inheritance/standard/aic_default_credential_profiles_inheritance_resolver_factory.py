@@ -10,15 +10,15 @@ class AIcDefaultCredentialProfilesInheritanceResolverFactory(AIiCredentialProfil
     def __init__(self):
         self._resolver = AIcDefaultCredentialProfilesInheritanceResolver()
 
-    def get_implementation_interface_type(self):
+    def get_implementation_interface_type(self) -> type[AIiCredentialProfilesInheritanceResolver]:
         return AIiCredentialProfilesInheritanceResolver
 
-    def get_context_interface_type(self):
+    def get_context_interface_type(self) -> type[AIiCategoryProviderResolutionContext]:
         return AIiCategoryProviderResolutionContext
 
-    def create_instance(self, aCategory, aContext):
-        if aCategory != self.CATEGORY:
-            raise ValueError('Unsupported credential inheritance category: ' + str(aCategory))
-        if aContext is not None:
+    def create_instance(self, category: str, context: AIiCategoryProviderResolutionContext) -> AIiCredentialProfilesInheritanceResolver:
+        if category != self.CATEGORY:
+            raise ValueError('Unsupported credential inheritance category: ' + str(category))
+        if context is not None:
             raise ValueError('Default credential inheritance resolver does not accept a context')
         return self._resolver

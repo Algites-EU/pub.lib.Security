@@ -12,8 +12,6 @@ import argparse
 from email.parser import BytesParser
 import zipfile
 import ast
-import importlib
-from pkgutil import extend_path
 import json
 import os
 from pathlib import Path
@@ -232,43 +230,56 @@ def _source_checkouts(repository: Path) -> list[Path]:
     return unique
 
 
-def _has_python_module(checkout: Path, module: Path) -> bool:
-    """Discover a module by its package-relative name, not by artifact layout."""
-    for directory in checkout.rglob('src/product/python'):
-        if not any(name in _SKIPPED for name in directory.relative_to(checkout).parts):
-            if (directory / module).is_file():
-                return True
-    return False
+def _dependency_catalog(aRepository):
+    # Reuse the same descriptor resolver as the workspace session.
+    import importlib.util
+    locName = 'modustro_codegen_source_dependencies'
+    locSpec = importlib.util.spec_from_file_location(
+        locName, Path(__file__).with_name('source-dependencies.py'))
+    locGraph = importlib.util.module_from_spec(locSpec)
+    sys.modules[locName] = locGraph
+    locSpec.loader.exec_module(locGraph)
+    return locGraph, locGraph.catalog(locGraph.checkouts(aRepository))
 
 
-def _has_algites_catalog(checkout: Path) -> bool:
-    """The fixed bootstrap Algites profile must supply its catalog resources."""
-    for directory in checkout.rglob('src/product/config'):
-        if not any(name in _SKIPPED for name in directory.relative_to(checkout).parts):
-            if any(file.is_file() for file in directory.rglob(_NAMING_PROFILE_RESOURCE)):
-                return True
-    return False
+def _artifact_paths(aArtifact, *, aCompiler=False, aResources=False):
+    locSource = aArtifact.repository / aArtifact.relative / 'src/product'
+    locGenerated = 'python.gen.boot' if aCompiler and (locSource / 'python.gen.boot').is_dir() else 'python.gen'
+    locKinds = ['python', 'python.extgen', locGenerated]
+    if aResources:
+        locKinds.extend(('config', 'config.python'))
+    return [str(locSource / locKind) for locKind in locKinds
+            if (locSource / locKind).is_dir()]
 
 
-def _add_source_paths(checkout: Path) -> None:
-    """Add available Python sources and bundled naming catalog resources."""
-    # The source-mode generator runs on the persistent compiler ABI. It must
-    # not mix fresh contracts into that ABI. External sources remain additive.
-    for source_kind in ('python', 'python.extgen', 'python.gen', 'python.gen.boot'):
-        for directory in sorted(checkout.rglob('src/product/' + source_kind)):
-            if any(name in _SKIPPED for name in directory.relative_to(checkout).parts):
+def _closure(aGraph, aCatalog, aRoots):
+    locResult = {}
+    for locRoot in aRoots:
+        locDependencies, _ = aGraph.resolve(locRoot.repository,
+            locRoot.repository / locRoot.relative, aCatalog,
+            selected_paths={locRoot.relative.as_posix()})
+        for locArtifact in [locRoot, *locDependencies]:
+            if 'python' in locArtifact.technologies:
+                locResult[locArtifact.identifier] = locArtifact
+    return list(locResult.values())
+
+
+def _check_module_conflicts(aPaths):
+    # Namespace package initializers are deliberately shared across artifacts.
+    # Concrete modules must never be selected by accidental sys.path ordering.
+    locOwners = {}
+    for locPath in dict.fromkeys(aPaths):
+        locRoot = Path(locPath)
+        for locFile in locRoot.rglob('*.py'):
+            if locFile.name == '__init__.py':
                 continue
-            if source_kind == 'python.gen' and directory.with_name('python.gen.boot').is_dir():
-                continue
-            # Avoid duplicate registrations on the second (SDO) invocation.
-            if str(directory) not in sys.path:
-                sys.path.insert(0, str(directory))
-    for directory in sorted(checkout.rglob('src/product/config')):
-        if not any(name in _SKIPPED for name in directory.relative_to(checkout).parts):
-            sys.path.insert(0, str(directory))
+            locRelative = locFile.relative_to(locRoot)
+            locPrevious = locOwners.setdefault(locRelative, locFile)
+            if locPrevious != locFile and locPrevious.read_bytes() != locFile.read_bytes():
+                raise RuntimeError(f'Conflicting Python module {locRelative}: {locPrevious} and {locFile}')
 
 
-def _install_local_build_source(output: Path, module: Path) -> None:
+def _install_local_build_source(output: Path, module: Path) -> Path:
     """Use versioned, already prepared local wheels without altering user site-packages."""
     required = set(BOOTSTRAP_BUILD_SOURCE_PYTHON_DISTRIBUTIONS)
     if module == _SDO_MODULE:
@@ -326,45 +337,68 @@ def _install_local_build_source(output: Path, module: Path) -> None:
         if requirement.url or version not in requirement.specifier:
             raise RuntimeError(f'{owner.name}: local bootstrap dependency '
                                f'{requirement} is incompatible with {found[name].name}')
-    target = output / 'codegen-python' 
+    target = output / ('codegen-python-sdo' if module == _SDO_MODULE else 'codegen-python-defs')
     target.mkdir(parents=True, exist_ok=True)
     subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
                     '--no-input', '--no-deps', '--upgrade', '--target', str(target),
                     *(str(found[name]) for name in sorted(found))], check=True)
-    sys.path.insert(0, str(target))
+    return target
 
 
 def _load_codegen(repository: Path, output: Path, module: Path = _CODEGEN_MODULE):
-    checkouts = _source_checkouts(repository)
-    has_codegen = any(_has_python_module(checkout, module) for checkout in checkouts)
-    has_naming = any(_has_python_module(checkout, _NAMING_MODULE)
-                     and _has_algites_catalog(checkout) for checkout in checkouts)
-    if has_codegen and has_naming:
-        for checkout in checkouts:
-            if (_has_python_module(checkout, module)
-                    or (_has_python_module(checkout, _NAMING_MODULE)
-                        and _has_algites_catalog(checkout))
-                    or checkout == repository):
-                _add_source_paths(checkout)
+    locGraph, locCatalog = _dependency_catalog(repository)
+    locRoots = [locArtifact for locArtifact in locCatalog.values()
+                if (locArtifact.repository / locArtifact.relative / 'src/product/python' / module).is_file()]
+    locProfiles = [locArtifact for locArtifact in locCatalog.values()
+                   if locArtifact.identifier in (
+                       'pub.lib.General_naming.convention.profile.algites',
+                       'pub.tool.General_generators.code.profile.algites')]
+    locCompiler = []
+    if locRoots and len(locProfiles) == 2:
+        locCompiler = _closure(locGraph, locCatalog, [*locRoots, *locProfiles])
+        paths = [locPath for locArtifact in locCompiler
+                 for locPath in _artifact_paths(locArtifact, aCompiler=True, aResources=True)]
     else:
-        _install_local_build_source(output, module)
-        # Prefer current generator sources even when naming must use local wheels.
-        for checkout in checkouts:
-            if checkout == repository or _has_python_module(checkout, module):
-                _add_source_paths(checkout)
-    if module == _SDO_MODULE:
-        try:
-            from eu.algites.tool.codegen.sdo.impl.cli.aic_sdo_codegen_cli import main as sdo_main
-        except ImportError as error:
-            raise RuntimeError('Cannot import the bootstrap SDO Codegen implementation') from error
-        return sdo_main
-    try:
-        from eu.algites.tool.codegen.defs.impl.cli.canonical_defs_codegen_cli import (
-            main as defs_main,
-        )
-    except ImportError as error:
-        raise RuntimeError('Cannot import the bootstrap Defs Codegen CLI') from error
-    return defs_main
+        paths = [str(_install_local_build_source(output, module))]
+    _check_module_conflicts(paths)
+    module_name = '.'.join(module.with_suffix('').parts)
+
+    def invoke(arguments):
+        return _run_codegen_process(paths, module_name, arguments)
+
+    def product_paths(aArtifact):
+        locRoot = next(locItem for locItem in locCatalog.values()
+                       if locItem.repository / locItem.relative == aArtifact)
+        locCompilerIds = {locItem.identifier for locItem in locCompiler}
+        locPaths = [locPath for locItem in _closure(locGraph, locCatalog, [locRoot])
+                    if locItem.identifier not in locCompilerIds
+                    for locPath in _artifact_paths(locItem)]
+        _check_module_conflicts([*paths, *locPaths])
+        return locPaths
+
+    invoke.product_paths = product_paths
+    return invoke
+
+
+def _run_codegen_process(paths, module_name, arguments):
+    # -I ignores inherited PYTHONPATH, user site and the current directory.
+    # Each invocation gets its own module cache and provider registries.
+    worker = """import importlib,json,sys
+import os
+paths=json.loads(sys.argv[1])
+os.environ["ALGITES_CODEGEN_PROVIDER_PATHS"]=json.dumps(paths)
+sys.path[:0]=paths
+entry=importlib.import_module(sys.argv[2]).main
+try:
+    raise SystemExit(entry(sys.argv[3:]))
+except Exception as failure:
+    from eu.algites.tool.codegen.common.diagnostics import report_exception
+    if report_exception(failure, generator='Codegen'):
+        raise SystemExit(2) from None
+    raise
+"""
+    return subprocess.run([sys.executable, '-I', '-c', worker,
+                           json.dumps(paths), module_name, *arguments], check=False).returncode
 
 
 # Temporary bootstrap-level Algites SDO convention selection (not Codegen runtime
@@ -442,24 +476,11 @@ def _sdo_python_artifacts(repository: Path, root: Path) -> list[tuple[Path, str]
 def generate_sdo_python(repository: Path, root: Path, output: Path) -> int:
     """Run SDO after Defs, in the same output tree; preserve all Defs contracts."""
     output.mkdir(parents=True, exist_ok=True)
-    # Defs interfaces may have been published by the immediately preceding
-    # step in this interpreter. Refresh import finders so newly created nested
-    # namespace-package directories are visible without restarting bootstrap.
-    importlib.invalidate_caches()
     modules = _sdo_python_artifacts(repository, root)
     if not modules:
         print('SDO Python: no DataObject contracts; nothing generated.', flush=True)
         return 0
     cli = _load_codegen(repository, output, _SDO_MODULE)
-    importlib.invalidate_caches()
-    # The Defs interface package uses pkgutil.extend_path, which computes a
-    # snapshot when first imported. In this process it was imported before
-    # Defs created the new python.gen/ directory; invalidate_caches() alone
-    # does not update that explicit list. Include newly published siblings so
-    # the independent SDO CLI can import read-only contracts immediately.
-    defs_namespace = sys.modules.get('eu.algites.tool.codegen.defs')
-    if defs_namespace is not None and hasattr(defs_namespace, '__path__'):
-        defs_namespace.__path__ = extend_path(defs_namespace.__path__, defs_namespace.__name__)
     total = 0
     for artifact, branch in modules:
         source = artifact / 'src' / branch
@@ -468,9 +489,9 @@ def generate_sdo_python(repository: Path, root: Path, output: Path) -> int:
         # One merged invocation per artifact is vital: the native CLI cleans only
         # SDO output families, but two separate CLI invocations would erase the
         # previous SDO output from the same artifact.
-        from eu.algites.tool.codegen.common.workspace import invocation_workspace
-        with invocation_workspace(repository, artifact, 'sdocodegen') as work:
-            staging = work / 'tmp' / 'inputs'
+        with tempfile.TemporaryDirectory(prefix='sdo-input-', dir=output) as work:
+            staging = Path(work) / 'inputs'
+            staging.mkdir()
             for base in (source / 'python', destination):
                 if not base.is_dir():
                     continue
@@ -511,6 +532,9 @@ def generate_sdo_python(repository: Path, root: Path, output: Path) -> int:
                 '--sdointf-naming-convention:python=algites-python-gen-data-intf-versioned_1',
                 '--sdoimpl-naming-convention:python=algites-python-gen-data-class-versioned_1',
             ))
+            # Product imports are explicit CLI inputs, not startup paths.
+            dependencies = cli.product_paths(artifact)
+            arguments.append('--sdo-dependency-paths:python=' + ';'.join(dependencies))
             old_modules = set(destination.rglob('*.py'))
             outcome = cli(arguments)
             if outcome not in (0, None):
@@ -661,20 +685,8 @@ def main() -> None:
     root = args.root.resolve(strict=True)
     if not root.is_relative_to(repository):
         parser.error(f'Root must remain inside repository: {root}')
-    try:
-        generate(repository, root, args.output.resolve())
-        generate_sdo_python(repository, root, args.output.resolve())
-    except Exception as failure:
-        # Both generators use their public CLI entrypoints. Import diagnostics
-        # at the failure boundary: source mode may only then expose Codegen paths.
-        # the Codegen module paths inside _load_codegen.
-        try:
-            from eu.algites.tool.codegen.common.diagnostics import report_exception
-        except ImportError:
-            raise failure  # Report the generation failure, not a diagnostics import.
-        if report_exception(failure, generator='Codegen'):
-            raise SystemExit(2) from None
-        raise
+    generate(repository, root, args.output.resolve())
+    generate_sdo_python(repository, root, args.output.resolve())
 
 
 if __name__ == '__main__':

@@ -532,6 +532,7 @@ def stage_gradle(repository: Path, work: Path, records: list[dict], version: str
     build += '\nrootProject.ext.bootstrapSdoLegacy = ' + str(legacy_sdo).lower() + '\n'
     build += '\nrootProject.ext.bootstrapAllowedAbiSeedArtifactIds = ' + json.dumps(allowed_abi_seed_ids(repository)) + '\n'
     build += '\nrootProject.ext.bootstrapSdoManifest = manifest\n' 
+    build += 'apply from: ' + json.dumps(str((Path(__file__).parent / 'sdo-classpaths.gradle').resolve())) + '\n'
     build += 'apply from: ' + json.dumps(str((Path(__file__).parent / 'sdo-java.gradle').resolve())) + '\n'
     (stage / 'build.gradle').write_text(build, encoding='utf-8')
     (stage / 'release-version.txt').write_text(version + '\n', encoding='utf-8')
@@ -894,9 +895,10 @@ def main() -> None:
             requested = json.loads(explicit)
             if not isinstance(requested, list) or not requested or len(set(requested)) != len(requested):
                 raise ValueError('Invalid session artifact selection')
-            selected = [r for r in selected if r['path'] in requested]
-            if {r['path'] for r in selected} != set(requested):
+            selected_by_path = {r['path']: r for r in selected}
+            if not set(requested) <= selected_by_path.keys():
                 raise ValueError('Session selection contains an undeclared native artifact')
+            selected = [selected_by_path[path] for path in requested]
         if not selected:
             raise ValueError(f'No Java/Python source artifacts beneath {root}')
         records = restrict_to_selection(selected, args.version, release)

@@ -16,7 +16,7 @@ class _CredentialProfilesPolicy(AIiSdoMergePolicy):
             return AIngListMergeStrategy_1.REPLACE_REFERENCE
         return AIngListMergeStrategy_1.MERGE_ITEMS_MATCHING_KEY_PRESERVE_MISSING if aMapped else AIngListMergeStrategy_1.APPEND_DISTINCT_ITEMS
 
-    def valueStrategy(self, aPath: str):
+    def valueStrategy(self, aPath: str) -> AIngValueMergeStrategy_1:
         from eu.algites.lib.data.smartdataobject.aii_sdo_merge_policy import AIngValueMergeStrategy_1
         return (AIngValueMergeStrategy_1.REPLACE_VALUE if aPath.endswith('.Configuration')
                 else AIngValueMergeStrategy_1.MERGE_VALUE)

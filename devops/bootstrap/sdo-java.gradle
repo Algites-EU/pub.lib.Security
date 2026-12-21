@@ -67,54 +67,7 @@ def generateJavaSdo = { candidates, boolean legacy ->
                         (System.getenv('MODUSTRO_BOOTSTRAP_SDO_TOOL_VERSION') ?: '1.1-SNAPSHOT'))
                 toolClasspath += files(configurations.detachedConfiguration(dependency))
             }
-            // A source prerequisite can be building sdocodegen.intf itself. The
-            // published CLI may still transitively resolve the PREVIOUS intf JAR,
-            // which does not contain the newly introduced default settings.
-            // In source mode, resolve the current artifact's compiled output and
-            // source-owned settings ahead of all published tool dependencies.
-            // This is not a fallback to untracked/stale generated files: all
-            // paths below belong to the same source checkout being bootstrapped.
-            if (System.getenv('MODUSTRO_BOOTSTRAP_DEPENDENCY_MODE') == 'source') {
-                // The generator/profile may be owned by a sibling checkout,
-                // not by the repository whose DataObjects are being built.
-                // Use source checkout capabilities rather than repository IDs.
-                def sourceCheckout = new File(
-                        System.getenv('MODUSTRO_BOOTSTRAP_REPOSITORY') ?: rootProject.projectDir.path)
-                def checkoutCandidates = [sourceCheckout]
-                [System.getenv('MODUSTRO_BOOTSTRAP_CODEGEN_SOURCE'),
-                 System.getenv('MODUSTRO_BOOTSTRAP_SOURCE_REPOSITORIES')].findAll { it }.each { paths ->
-                    paths.split(java.util.regex.Pattern.quote(File.pathSeparator)).each { candidate ->
-                        if (candidate) checkoutCandidates << new File(candidate)
-                    }
-                }
-                if (sourceCheckout.parentFile?.isDirectory())
-                    checkoutCandidates.addAll(sourceCheckout.parentFile.listFiles()
-                            .findAll { it.isDirectory() && !java.nio.file.Files.isSymbolicLink(it.toPath()) })
-                def owners = checkoutCandidates.findAll { checkout ->
-                    new File(checkout, 'modustro-source-repository.yml').isFile() &&
-                    new File(checkout,
-                            'generators/code/profile/algites/src/product/config/' +
-                            'eu/algites/tool/codegen/sdo/sdocodegen-java.settings').isFile()
-                }.collect { it.canonicalFile }.unique()
-                if (owners.size() > 1)
-                    throw new GradleException('Ambiguous source SDO naming profile owners: ' + owners)
-                def sourceSettings = []
-                if (!owners.isEmpty()) {
-                    def owner = owners[0]
-                    sourceSettings += [
-                        new File(owner, 'generators/code/sdocodegen/intf/src/product/config'),
-                        new File(owner, 'generators/code/profile/algites/src/product/config')
-                    ].findAll { it.isDirectory() }
-                }
-                def intfProject = bootstrapSdoModule('_generators.code.sdocodegen.intf')
-                def freshIntf = !legacy || intfProject == null ? files() : files(intfProject.sourceSets.main.output)
-                // Put the freshly compiled classes/resources FIRST. The
-                // published transitive intf JAR is still allowed to provide
-                // unmodified binary APIs needed by an older CLI.
-                toolClasspath = freshIntf + files(sourceSettings) + toolClasspath
-            }
-            // Validate the effective runtime classpath, including fresh source
-            // resources in source mode, with the same URL order used by the CLI.
+            // Validate the resolved generator runtime with the URL order used by the CLI.
             // The CLI must obtain these settings from its normal intf dependency
             // and from the Algites profile selected by this interim bootstrap.
             def classpathUrls = toolClasspath.files.findAll { it.exists() }
@@ -178,12 +131,11 @@ def generateJavaSdo = { candidates, boolean legacy ->
                     .collect { it.canonicalFile }.unique()
             if (!ignoredOwnJars.isEmpty())
                 logger.lifecycle('SDO Java: excluding published copies of ' + entry.artifactId + ': ' + ignoredOwnJars)
-            // In an ordinary build, do NOT put this artifact's stale compiled
-            // output on the generator classpath. Source resources are available
-            // directly; only prerequisite artifacts have been compiled.
+            // Ordinary builds use only compiled prerequisites; own source resources
+            // are not binary contract dependencies.
             def classes = legacy ? moduleProject.sourceSets.main.output.classesDirs.files.findAll { it.isDirectory() } : []
             def binaryClasspath = legacy ? files(moduleProject.sourceSets.main.output, moduleFiles, classes) :
-                    files(moduleProject.sourceSets.main.resources.srcDirs.findAll { it.isDirectory() }, moduleFiles)
+                    files(moduleFiles)
             // The initial compiler may still use a temporary java.gen.boot ABI.
             // That is NOT a valid source for the new SDO generator: it can
             // contain historical format-specific read interfaces. The fresh
@@ -308,67 +260,19 @@ def generateJavaSdo = { candidates, boolean legacy ->
             // module's own runtime has proved that generation is necessary.
             // Ordinary prerequisite interfaces do not need the SDO engine.
             def toolClasspath = resolveToolClasspath()
-            // Finalizing the compiler API requires its temporary ABI to
-            // execute the already-built compiler. It is not an input contract:
-            // the CLI receives the exact new source/contract selection below.
-            def finalizingSeed = System.getenv('MODUSTRO_BOOTSTRAP_SESSION_FINALIZE_SEED') == entry.artifactId
-            def toolFiles = toolClasspath.files.findAll { finalizingSeed || !ownPublishedJar(it) }
-            binaryClasspath += files(toolFiles)
-            // Gradle classpath FileCollections include optional output folders
-            // such as build/resources/main even when no resource task created
-            // them. Java's -cp ignores those folders, but SDO's source loader
-            // resolves each --sdo-dependency-paths entry via toRealPath().
-            // Pass the SAME existing-path set to both interfaces. Missing JARs
-            // are never silently ignored: they indicate a broken dependency.
-            def missingClasspath = binaryClasspath.files.findAll { !it.exists() }
-            def missingArchives = missingClasspath.findAll {
-                it.name.endsWith('.jar') || it.name.endsWith('.zip')
-            }
-            if (!missingArchives.isEmpty())
-                throw new GradleException('Missing required Java SDO dependency archives for '
-                        + entry.artifactId + ': ' + missingArchives)
-            if (!missingClasspath.isEmpty())
-                logger.info('SDO Java: ignoring unmaterialized classpath directories for '
-                        + entry.artifactId + ': ' + missingClasspath)
-            def existingDependencyFiles = binaryClasspath.files.findAll { it.exists() }
-            // Source mode supplies the current Algites profile as an exploded
-            // src/product/config directory. The generator CLI may nevertheless
-            // bring an older published copy of THAT SAME profile JAR through
-            // its transitive dependencies. The naming collector deliberately
-            // merges every occurrence and rejects different definitions with
-            // the same ID; classpath order alone cannot resolve this conflict.
-            // Replace only the published profile artifact represented by the
-            // current source root, never unrelated profile families or naming
-            // conventions, whose genuine conflicts must remain visible.
-            if (sourceMode) {
-                String sourceProfileResource =
-                        'eu/algites/lib/naming/convention/sourcecode/algites-java-sdo-codegen-conventions.yml'
-                def sourceProfileRoots = existingDependencyFiles.findAll { dependency ->
-                    dependency.isDirectory() && new File(dependency, sourceProfileResource).isFile()
-                }
-                if (!sourceProfileRoots.isEmpty()) {
-                    String publishedProfilePrefix = 'pub.tool.General_generators.code.profile.algites-'
-                    def staleProfileJars = existingDependencyFiles.findAll { dependency ->
-                        dependency.isFile() && dependency.name.startsWith(publishedProfilePrefix) &&
-                                dependency.name.endsWith('.jar')
-                    }
-                    if (!staleProfileJars.isEmpty()) {
-                        logger.lifecycle('SDO Java: using source naming profile ' + sourceProfileRoots +
-                                ' instead of published copies: ' + staleProfileJars)
-                        existingDependencyFiles = existingDependencyFiles.findAll { dependency ->
-                            !staleProfileJars.contains(dependency)
-                        }
-                    }
-                }
-            }
-            def classpath = files(existingDependencyFiles).asPath
+            // Tool runtime and product dependencies are independent. In particular,
+            // the published tool ABI remains available when finalizing a seed.
+            def resolvedPaths = resolveSdoClasspaths(toolClasspath, binaryClasspath)
+            def generatorRuntimeFiles = resolvedPaths.generator
+            def contractDependencyFiles = resolvedPaths.contracts
+            def classpath = files(generatorRuntimeFiles).asPath
             // Fail with the original classpath URLs if another library still
             // contributes an incompatible naming standard. Identical copies
             // are harmless, but an old published standard cannot be combined
             // with the source revision's ConversionStyle definitions.
             def standardResource = 'eu/algites/lib/naming/convention/standard-conventions.yml'
             def standardLoader = new java.net.URLClassLoader(
-                    existingDependencyFiles.collect { it.toURI().toURL() }
+                    generatorRuntimeFiles.collect { it.toURI().toURL() }
                             .toArray(new java.net.URL[0]),
                     ClassLoader.getPlatformClassLoader())
             try {
@@ -424,7 +328,7 @@ def generateJavaSdo = { candidates, boolean legacy ->
                 arguments << '--dointf-input-classes:java=' + eligible.join(';')
             if (generatedContracts)
                 arguments << '--sdo-input-paths:java=' + generatedRoot.absolutePath
-            arguments << '--sdo-dependency-paths:java=' + existingDependencyFiles.collect { it.absolutePath }.join(';')
+            arguments << '--sdo-dependency-paths:java=' + contractDependencyFiles.collect { it.absolutePath }.join(';')
             // Each catalogue needs a distinct qualified key. Keep the Gradle
             // script independent of Groovy eachWithIndex closure inference: it
             // is compiled during configuration even for bootstrap modules
