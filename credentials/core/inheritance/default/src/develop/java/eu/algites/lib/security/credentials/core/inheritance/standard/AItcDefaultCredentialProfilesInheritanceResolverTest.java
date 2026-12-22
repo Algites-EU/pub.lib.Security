@@ -15,7 +15,7 @@ import eu.algites.lib.security.credentials.core.AIiCredentialProfilesInheritance
 import eu.algites.lib.security.credentials.core.AIigConfigurationValueType_1;
 import eu.algites.lib.security.credentials.core.AIigConfigurationValueTypeVariantStringValue1_1;
 import eu.algites.lib.security.credentials.core.AIigConfigurationValueTypeVariantIntegerValue2_1;
-import eu.algites.lib.data.smartdataobject.AIxSdoMergeConflictException;
+import eu.algites.lib.data.smartdataobject.AIxSdoMergeKeyConflictException;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
@@ -270,9 +270,10 @@ public final class AItcDefaultCredentialProfilesInheritanceResolverTest {
         var locOverriding = root(configured("publishing", null,
                 entry("Token", new AIigConfigurationValueTypeVariantStringValue1_1("first")),
                 entry("Token", new AIigConfigurationValueTypeVariantStringValue1_1("second"))));
-        var locError = Assert.expectThrows(AIxSdoMergeConflictException.class,
+        var locError = Assert.expectThrows(AIxSdoMergeKeyConflictException.class,
                 () -> new AIcDefaultCredentialProfilesInheritanceResolver().resolve(root(), locOverriding));
-        Assert.assertTrue(locError.getMessage().contains("duplicate"));
+        Assert.assertEquals(locError.getKeyId(), "Name");
+        Assert.assertEquals(locError.getKeyValue(), "Token");
         Assert.assertEquals(find(locOverriding, "publishing").getConfiguration().getEntryList().size(), 2);
     }
 

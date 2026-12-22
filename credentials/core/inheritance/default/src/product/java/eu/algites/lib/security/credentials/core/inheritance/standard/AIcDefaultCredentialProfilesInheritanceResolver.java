@@ -3,7 +3,8 @@ package eu.algites.lib.security.credentials.core.inheritance.standard;
 import eu.algites.lib.data.smartdataobject.AIiSdoMergePolicy;
 import eu.algites.lib.common.object.merging.AIngListMergeStrategy_1;
 import eu.algites.lib.common.object.merging.AIngValueMergeStrategy_1;
-import eu.algites.lib.data.smartdataobject.AIxSdoMergeConflictException;
+import eu.algites.lib.data.smartdataobject.AIxSdoMergeKeyConflictException;
+import eu.algites.lib.data.smartdataobject.AIxSdoMergeMissingKeyValueException;
 import eu.algites.lib.security.credentials.core.AIiCredentialProfilesInheritanceResolver;
 import eu.algites.lib.security.credentials.core.impl.AIcgdCredentialProfiles_1;
 import eu.algites.lib.security.credentials.core.impl.AIcgdCredentialProfileType_1;
@@ -64,7 +65,7 @@ public final class AIcDefaultCredentialProfilesInheritanceResolver
         for (AIigdCredentialProfileType_1<?> locOverridingProfile : locOverridingLayer.getProfileList()) {
             String locProfileId = locOverridingProfile.getId();
             if (locProfileId == null)
-                throw new AIxSdoMergeConflictException("ProfileList", "Credential profile Id is required", null);
+                throw new AIxSdoMergeMissingKeyValueException("ProfileList", "Id", "Credential profile Id is required", null);
             validateEntryNames(locOverridingProfile.getConfiguration(), locProfileId);
             AIigdCredentialProfileType_1<?> locExistingProfile = null;
             for (AIigdCredentialProfileType_1<?> locCandidateProfile : locResult.getProfileList()) {
@@ -95,9 +96,12 @@ public final class AIcDefaultCredentialProfilesInheritanceResolver
         var locNames = new HashSet<String>();
         for (var locEntry : aConfiguration.getEntryList()) {
             String locName = locEntry.getName();
-            if (locName == null || !locNames.add(locName))
-                throw new AIxSdoMergeConflictException("ProfileList[" + aProfileId + "].Configuration.EntryList",
-                        "Missing or duplicate Configuration Entry.Name: " + locName, null);
+            String locPath = "ProfileList[" + aProfileId + "].Configuration.EntryList";
+            if (locName == null)
+                throw new AIxSdoMergeMissingKeyValueException(locPath, "Name", "Missing Configuration Entry.Name", null);
+            if (!locNames.add(locName))
+                throw new AIxSdoMergeKeyConflictException(locPath, "Name", locName,
+                        "duplicate Configuration Entry.Name: " + locName, null);
         }
     }
 

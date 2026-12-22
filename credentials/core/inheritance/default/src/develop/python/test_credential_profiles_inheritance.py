@@ -160,5 +160,8 @@ def test_duplicate_entry_name_is_rejected_even_without_generated_index_metadata(
     conf.getEntryList().append(entry('Token', AIigConfigurationValueTypeVariantStringValue1_1('first')))
     conf.getEntryList().append(entry('Token', AIigConfigurationValueTypeVariantStringValue1_1('second')))
     overriding_profiles.getProfileList()[0].setConfiguration(conf)
-    with pytest.raises(ValueError, match='duplicate'):
+    from eu.algites.lib.data.smartdataobject.aix_sdo_merge_key_conflict_exception import AIxSdoMergeKeyConflictException
+    with pytest.raises(AIxSdoMergeKeyConflictException) as error:
         AIcDefaultCredentialProfilesInheritanceResolver().resolve(profiles(), overriding_profiles)
+    assert error.value.key_id == 'Name'
+    assert error.value.key_value == 'Token'

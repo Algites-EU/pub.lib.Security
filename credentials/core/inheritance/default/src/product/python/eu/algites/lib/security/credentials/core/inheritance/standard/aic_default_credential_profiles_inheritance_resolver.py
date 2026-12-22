@@ -2,7 +2,8 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 from eu.algites.lib.security.credentials.core.aii_credential_profiles_inheritance_resolver import AIiCredentialProfilesInheritanceResolver
-from eu.algites.lib.data.smartdataobject.aix_sdo_merge_conflict_exception import AIxSdoMergeConflictException
+from eu.algites.lib.data.smartdataobject.aix_sdo_merge_key_conflict_exception import AIxSdoMergeKeyConflictException
+from eu.algites.lib.data.smartdataobject.aix_sdo_merge_missing_key_value_exception import AIxSdoMergeMissingKeyValueException
 from eu.algites.lib.data.smartdataobject.aii_sdo_merge_policy import (
     AIiSdoMergePolicy, AIngListMergeStrategy_1, AIngValueMergeStrategy_1)
 
@@ -52,7 +53,7 @@ class AIcDefaultCredentialProfilesInheritanceResolver(AIiCredentialProfilesInher
         for locOverride in locLayer.getProfileList():
             locIdent = locOverride.getId()
             if locIdent is None:
-                raise AIxSdoMergeConflictException('ProfileList', 'Credential profile Id is required')
+                raise AIxSdoMergeMissingKeyValueException('ProfileList', 'Id', 'Credential profile Id is required')
             _validate_entry_names(locOverride.getConfiguration(), locIdent)
             locExisting = next((locP for locP in locResult.getProfileList() if locP.getId() == locIdent), None)
             if locExisting is None:
@@ -74,9 +75,12 @@ def _validate_entry_names(aConfig, aProfileId: str) -> None:
     locNames: set[str] = set()
     for locEntry in aConfig.getEntryList():
         locName = locEntry.getName()
-        if locName is None or locName in locNames:
-            raise AIxSdoMergeConflictException(f'ProfileList[{aProfileId}].Configuration.EntryList',
-                                               f'Missing or duplicate Configuration Entry.Name: {locName}')
+        locPath = f'ProfileList[{aProfileId}].Configuration.EntryList'
+        if locName is None:
+            raise AIxSdoMergeMissingKeyValueException(locPath, 'Name', 'Missing Configuration Entry.Name')
+        if locName in locNames:
+            raise AIxSdoMergeKeyConflictException(locPath, 'Name', locName,
+                                                  f'duplicate Configuration Entry.Name: {locName}')
         locNames.add(locName)
 
 

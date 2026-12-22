@@ -70,12 +70,12 @@ def filename_composition(catalog_file: Path, selected_convention: str) -> str:
     seen = set()
     stem = None
     for number, rule in enumerate(rules):
-        if not isinstance(rule, dict) or not isinstance(rule.get('kind'), str) or not rule['kind']:
-            raise ValueError(f'{location}[{number}]: missing nonempty kind')
-        if rule['kind'] in seen:
-            raise ValueError(f'{location}[{number}]: duplicate kind {rule["kind"]!r}')
-        seen.add(rule['kind'])
-        if rule['kind'] == 'file_name_stem':
+        if not isinstance(rule, dict) or not isinstance(rule.get('StructuralRoleId'), str) or not rule['StructuralRoleId']:
+            raise ValueError(f'{location}[{number}]: missing nonempty StructuralRoleId')
+        if rule['StructuralRoleId'] in seen:
+            raise ValueError(f'{location}[{number}]: duplicate StructuralRoleId {rule["StructuralRoleId"]!r}')
+        seen.add(rule['StructuralRoleId'])
+        if rule['StructuralRoleId'] == 'file_name_stem':
             stem = rule.get('Value')
     if not isinstance(stem, str) or not stem:
         raise ValueError(f'{location}: missing nonempty file_name_stem')
