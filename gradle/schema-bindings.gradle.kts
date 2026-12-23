@@ -6,7 +6,7 @@ val locSchemaGeneratorLoaders = rootProject.subprojects.mapNotNull {
 val locSchemaGeneratorClasses = listOf(
     "eu.algites.tool.codegen.defs.impl.standard.AIcDefaultDefsCodegenService",
     "eu.algites.tool.codegen.defs.AIcdCodeGenerationRequest",
-    "eu.algites.lib.naming.convention.AIcAlgitesNamingProfiles",
+    "eu.algites.lib.naming.convention.profile.algites.AIcAlgitesNamingProfiles",
     "eu.algites.lib.naming.convention.AIcdNamingProfile",
     "eu.algites.lib.naming.conversion.AIcDefaultNameConverter",
     "eu.algites.lib.naming.conversion.AIiNameConverter",
