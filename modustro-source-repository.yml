@@ -11,4 +11,4 @@ GroupId: eu.algites.lib.security
 Version:
   ReleaseLineVersion: "1"
   Revision: 1
-  QualifierKind: snapshot
+  QualifierKind: release
