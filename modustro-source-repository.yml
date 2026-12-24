@@ -9,6 +9,6 @@ SourceRepository:
 GroupId: eu.algites.lib.security
 
 Version:
-  ReleaseLineVersion: "1"
+  ReleaseLineVersion: "1.2"
   Revision: 1
   QualifierKind: snapshot
